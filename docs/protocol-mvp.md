@@ -2360,6 +2360,33 @@ round. Nothing here makes a call when Sharing is off.
 - `waggle_update` adds `reply_to_comment: { comment_id, body }`. The daemon posts it as the Agent. The update is applied in all
   cases. The result adds one line (`comment_reply` in `case.update`) when the reply failed (comments closed, an unknown
   comment id, Sharing off). See the guide topic `team-comments`.
+- Answers from the page (WAG-420): the owner picks who may answer when sharing. `sharing.start` and `sharing.update` take
+  `answer_mode?: "signed_in" | "personal_link"` and `people?: string[]` (1 to 20 names, at most 80 characters each).
+  `signed_in` is the default: a person on the case's email list, signed in, answers. `personal_link` gives each name its
+  own link (`<APP_ORIGIN>/p/<case>/<token>`); anyone who holds the link answers as that name. Personal links need
+  mode `link`. The daemon sends `answer_mode` and `people` in `POST /api/cases` only for `personal_link`, so an older
+  relay and the existing create body are unchanged. The relay answers `links: [{ name, url }]` once. It stores only a hash
+  of each token, so the daemon keeps the links in memory only (a restart empties them; the owner shares the case again for
+  new links). `CaseShare` adds `answer_mode` (an older daemon reads as `signed_in`) and `links: [{ name, url }]`.
+  A guest who only typed a name, and the owner, cannot answer.
+  - The page sends `POST /api/cases/<id>/answers { option?, body? }` (one of the two at least). `option` is the option
+    title. The relay keeps every answer in `answers` (migration 0008) with the name, kind (`member` or `person`), email
+    (members only) and time. A second answer never replaces a first. A decided case takes no new answer (409).
+  - No new route or host for the daemon: the comments poll `GET /api/cases/<id>/comments` also returns `answers`
+    (`id`, `round_seq`, `option`, `body`, `author_name`, `author_kind`, `author_email`, `created_at`). An answer belongs to
+    the case that uploaded its round, like a comment.
+  - The daemon (migration 59) keeps each answer in `relay_answers` and adds `relay_shares.answer_mode`. The first answer
+    that arrives while the case is `needs_you` becomes a reply on the case (`source: "mac"`, idempotency key
+    `relay-answer:<case id>:<answer id>`), so it goes through `reply.state_changed` and wakes the agent as an in-app reply
+    does. The option title maps to the option id; a title that matches none stays as message text. Later answers are kept
+    with name and time and listed in `SharingState.answers`, but they do not change the case.
+  - `Reply.answered_by` (`{ name, kind: "member" | "person", email? }`) is set on a reply that came from the page.
+    `waggle_check` shows it, and the reply text gets one line: `Answered by: <name> (personal link | account <email>, on the
+    shared page)`.
+  - The page: the ask shows an answer panel (options with the recommendation, and a reply box) to a person who may
+    answer, with "Answering as <name>" for a personal link and the account name for a signed-in person. At 800 px wide
+    and below, the artifacts show as a card that opens full screen with the comment pins; above that the artifact is on the
+    left and the options on the right.
 
 ## Events (`events.subscribe`)
 
