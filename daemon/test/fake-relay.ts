@@ -24,6 +24,10 @@ interface FakeCase {
   decided: unknown;
   commentsClosed: boolean;
   comments: Record<string, unknown>[];
+  // WAG-420: who may answer, the personal links (token to name) and the answers, as the relay keeps them.
+  answerMode: "signed_in" | "personal_link";
+  people: Map<string, string>;
+  answers: Record<string, unknown>[];
   requestId: string | null;
   ownerEmail: string;
   deviceLabel: string;
@@ -88,6 +92,47 @@ export class FakeRelay {
     for (const d of this.deviceCodes.values()) if (d.user_code === userCode) d.email = email;
   }
 
+  // WAG-420: a person answers on the page with a personal link (token) or as a signed-in account (email). Same
+  // rules as the relay: the case must be open and the person allowed. Returns the status the relay would send.
+  answer(caseId: string, who: { token?: string; email?: string }, a: { option?: string; body?: string; at?: number; items?: { item_id: string; option?: string | null; body?: string | null }[] }): number {
+    const c = this.cases.get(caseId);
+    if (!c) return 404;
+    if (c.status === "decided") return 409;
+    if (a.items === undefined && a.option === undefined && (a.body ?? "").trim() === "") return 400;
+    let name: string | undefined;
+    let kind: "member" | "person" = "person";
+    if (c.answerMode === "personal_link") name = who.token ? c.people.get(who.token) : undefined;
+    else if (who.email && c.emails.includes(who.email)) {
+      name = who.email.split("@")[0];
+      kind = "member";
+    }
+    if (!name) return 403;
+    c.answers.push({
+      id: `a${c.answers.length + 1}x${Math.random().toString(36).slice(2, 6)}`,
+      round_seq: c.rounds[c.rounds.length - 1]?.seq ?? 1,
+      option: a.option ?? null,
+      body: a.body ?? null,
+      items: a.items ?? null,
+      author_kind: kind,
+      author_name: name,
+      author_email: kind === "member" ? (who.email ?? null) : null,
+      created_at: a.at ?? Date.now(),
+    });
+    return 201;
+  }
+
+  // The newest ask the daemon sent for a case: the last round's, else the case's.
+  askOf(caseId: string): unknown {
+    const c = this.cases.get(caseId);
+    return c?.rounds[c.rounds.length - 1]?.ask ?? c?.ask;
+  }
+
+  // The personal link of a name, as the daemon was given it.
+  tokenOf(caseId: string, name: string): string | undefined {
+    for (const [token, n] of this.cases.get(caseId)?.people ?? []) if (n.toLowerCase() === name.toLowerCase()) return token;
+    return undefined;
+  }
+
   // A guest's comment, as the relay's GET /comments returns it.
   addComment(caseId: string, c: Partial<Record<string, unknown>> & { id: string; created_at: number }): void {
     this.cases.get(caseId)!.comments.push({
@@ -101,6 +146,16 @@ export class FakeRelay {
       author_kind: "guest",
       author_name: "Ada",
       ...c,
+    });
+  }
+
+  // A new link for each name replaces the old link of that name, as the relay does.
+  private linksFor(c: FakeCase, names: string[]): { name: string; url: string }[] {
+    return names.map((name) => {
+      for (const [t, n] of c.people) if (n.toLowerCase() === name.toLowerCase()) c.people.delete(t);
+      const token = `tok_${Math.random().toString(36).slice(2, 14)}`;
+      c.people.set(token, name);
+      return { name, url: `https://app.example.test/p/${c.id}/${token}` };
     });
   }
 
@@ -178,6 +233,11 @@ export class FakeRelay {
       for (const e of emails) {
         if (typeof e !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return json({ error: `${String(e)} is not an email address` }, 400);
       }
+      const answerMode = body?.answer_mode ?? "signed_in";
+      if (answerMode !== "signed_in" && answerMode !== "personal_link") return json({ error: 'answer_mode is "signed_in" or "personal_link"' }, 400);
+      const names = Array.isArray(body?.people) ? (body.people as unknown[]).filter((n): n is string => typeof n === "string") : [];
+      if (answerMode === "personal_link" && mode !== "link") return json({ error: 'Personal links need mode "link"' }, 400);
+      if (answerMode === "personal_link" && names.length === 0) return json({ error: "List at least one person" }, 400);
       const requestId = typeof body?.request_id === "string" ? body.request_id : null;
       if (requestId) {
         const same = [...this.cases.values()].find((x) => x.hash === body?.owner_key_hash && x.requestId === requestId);
@@ -196,12 +256,17 @@ export class FakeRelay {
         commentsClosed: false,
         rounds: [],
         comments: [],
+        answerMode,
+        people: new Map(),
+        answers: [],
         requestId,
         ownerEmail: device.email,
         deviceLabel: device.label,
         createdAt: Date.now(),
       });
-      return json({ id, url: `https://app.example.test/d/${id}`, invites: this.invites ?? { sent: mode === "emails" ? emails.length : 0, failed: 0, limited: 0 } }, 201);
+      const made = this.cases.get(id)!;
+      const links = answerMode === "personal_link" ? this.linksFor(made, names) : undefined;
+      return json({ id, url: `https://app.example.test/d/${id}`, answer_mode: answerMode, ...(links ? { links } : {}), invites: this.invites ?? { sent: mode === "emails" ? emails.length : 0, failed: 0, limited: 0 } }, 201);
     }
     const rm = url.pathname.match(/^\/api\/cases\/([a-z0-9]+)\/comments\/([A-Za-z0-9_-]+)\/(resolve|reopen)$/);
     const m = rm ? ([rm[0], rm[1], "/resolve"] as RegExpMatchArray) : url.pathname.match(/^\/api\/cases\/([a-z0-9]+)(\/[a-z-]+)?$/);
@@ -303,9 +368,15 @@ export class FakeRelay {
       for (const e of emails) {
         if (typeof e !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return json({ error: `${String(e)} is not an email address` }, 400);
       }
+      const answerMode = body?.answer_mode ?? c.answerMode;
+      if (answerMode !== "signed_in" && answerMode !== "personal_link") return json({ error: 'answer_mode is "signed_in" or "personal_link"' }, 400);
+      if (answerMode === "personal_link" && mode !== "link") return json({ error: 'Personal links need mode "link"' }, 400);
       c.mode = String(mode);
       c.emails = mode === "emails" ? (emails as string[]) : [];
-      return json({ id: c.id, mode: c.mode, emails: c.emails, invited: c.emails.length, invites: this.invites ?? { sent: c.emails.length, failed: 0, limited: 0 } });
+      c.answerMode = answerMode;
+      if (answerMode === "signed_in") c.people.clear();
+      const links = answerMode === "personal_link" && Array.isArray(body?.people) ? this.linksFor(c, (body.people as unknown[]).filter((n): n is string => typeof n === "string")) : undefined;
+      return json({ id: c.id, mode: c.mode, answer_mode: c.answerMode, ...(links ? { links } : {}), emails: c.emails, invited: c.emails.length, invites: this.invites ?? { sent: c.emails.length, failed: 0, limited: 0 } });
     }
     if (req.method === "POST" && action === "/owner-link") return json({ url: `https://app.example.test/d/${c.id}?owner=one-time-${c.id}` });
     if (req.method === "DELETE" && action === "") {
@@ -342,6 +413,11 @@ export class FakeRelay {
       }
       return json({ seq, commit: `commit${seq}` }, 201);
     }
+    if (req.method === "POST" && action === "/answers") {
+      const token = req.headers.get("x-person-link") ?? undefined;
+      const status = this.answer(c.id, { token, email: typeof body?.as_email === "string" ? body.as_email : undefined }, { option: typeof body?.option === "string" ? body.option : undefined, body: typeof body?.body === "string" ? body.body : undefined });
+      return json(status === 201 ? { answer: c.answers[c.answers.length - 1] } : { error: "Not allowed" }, status);
+    }
     if (req.method === "GET" && action === "/comments") {
       // The cursor is (created_at, id), as in the relay. Without `after` it is the time alone, strictly later.
       const since = Number(url.searchParams.get("since") ?? 0) || 0;
@@ -354,6 +430,8 @@ export class FakeRelay {
         .sort((a, b) => (a.created_at as number) - (b.created_at as number) || (String(a.id) < String(b.id) ? -1 : 1));
       return json({
         comments: rows,
+        // As the relay: every answer comes each time, the daemon keeps each once.
+        answers: [...c.answers].sort((a, b) => (a.created_at as number) - (b.created_at as number) || (String(a.id) < String(b.id) ? -1 : 1)),
         resolved: c.comments.filter((x) => x.resolved_at).map((x) => ({ id: x.id, resolved_at: x.resolved_at, resolved_by: x.resolved_by })),
         case: { status: c.status, comments_closed: c.commentsClosed },
       });

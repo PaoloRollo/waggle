@@ -40,6 +40,24 @@ textarea:focus-visible,input:focus-visible{outline:none;box-shadow:0 0 0 3px rgb
 .area:hover{background:#FBEAB8}.area:active{transform:scale(.97)}
 .area b{flex:none;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:var(--ink);color:#fff;font-size:10.5px}
 .area span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.answer{border-bottom:1px solid var(--line);padding:0 12px 12px;display:flex;flex-direction:column;gap:8px}
+.ahead{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;padding-right:4px}
+.ahead .label{padding-left:4px}
+.aopts{display:flex;flex-direction:column;gap:6px}
+.aopt{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:9px 12px;border:1px solid var(--line);border-radius:12px;background:#fff;min-width:0;transition:background-color .12s ease-out,border-color .12s ease-out,transform .12s ease-out}
+.aopt:hover{background:var(--list)}.aopt:active{transform:scale(.97)}
+.aopt b{font-weight:600;font-size:13px;overflow-wrap:anywhere}
+.aopt span{font-size:12.5px;color:var(--ink2);overflow-wrap:anywhere}
+.aopt.on{border-color:var(--honey);background:var(--honey-soft);box-shadow:0 0 0 1px var(--honey)}
+.aopt.rc:not(.on){border-color:#F3DFA3}
+.sent{background:var(--green-soft);border:1px solid #BFE5CD;border-radius:12px;padding:10px 12px;color:#0E6B3A;font-weight:500}
+.alog{display:flex;flex-direction:column;gap:2px;color:var(--mute);font-size:12px}
+.viewcard{display:none;align-items:center;gap:12px;width:100%;text-align:left;padding:14px 16px;border:1px solid var(--line);border-radius:16px;background:#fff;min-width:0;transition:background-color .12s ease-out,transform .12s ease-out}
+.viewcard:hover{background:var(--list)}.viewcard:active{transform:scale(.97)}
+.viewcard .t{flex:1;min-width:0;display:flex;flex-direction:column}
+.viewcard b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viewcard small{color:var(--mute);font-size:12px}
+.viewcard svg{flex:none;width:18px;height:18px;color:var(--ink)}
 .frame{flex:1;min-height:240px;min-width:0;border:1px solid var(--line);border-radius:12px;background:#fff;overflow:hidden}
 .frame iframe{width:100%;height:100%;border:0;display:block}
 .slot:empty,.fab{display:none}
@@ -137,6 +155,8 @@ textarea:focus,input:focus{border-color:var(--honey)}
 .gate p{margin:0;color:var(--ink2)}
 .err{color:var(--red);font-size:12.5px;min-height:1em}
 .ask{flex:none;max-height:42vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.item{display:flex;flex-direction:column;gap:4px;margin-top:6px}.item p{margin:0}
+@media (min-width:801px){.item.dup{display:none}}
 .ask .k{font-size:10.5px;font-weight:600;line-height:1.2;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
 .rec{background:var(--side);border-radius:8px;padding:12px 16px;display:flex;flex-direction:column;gap:4px}
 .rec b{font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
@@ -170,7 +190,7 @@ textarea:focus,input:focus{border-color:var(--honey)}
 .reply .who small{font-weight:500;color:var(--mute)}
 .reply p{margin:2px 0 0;color:var(--ink2);white-space:pre-wrap;overflow-wrap:anywhere}
 .rbox{margin-top:8px;display:flex;flex-direction:column;gap:6px}
-@media (max-width:800px){html,body{height:auto}body{display:block}#app{height:auto;display:block}.top{flex-wrap:wrap}h1{white-space:normal;flex-basis:calc(100% - 40px)}.wrap{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-auto-rows:auto;height:auto;flex:none}.side{border-left:0;border-top:1px solid var(--line)}.frame{flex:none;min-height:240px}.xp .frame{flex:1;min-height:0}.list{max-height:none;overflow:visible}.ask{max-height:none}.askbar .rec1{max-width:100%}.tb .r{margin-left:0}.nw{flex-direction:column;gap:12px}}
+@media (max-width:800px){.wrap:not(.xp) .frame,.wrap:not(.xp) .tb .r{display:none}.wrap:not(.xp) .viewcard{display:flex}.xp .viewcard{display:none}html,body{height:auto}body{display:block}#app{height:auto;display:block}.top{flex-wrap:wrap}h1{white-space:normal;flex-basis:calc(100% - 40px)}.wrap{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-auto-rows:auto;height:auto;flex:none}.side{border-left:0;border-top:1px solid var(--line)}.frame{flex:none;min-height:240px}.xp .frame{flex:1;min-height:0}.list{max-height:none;overflow:visible}.ask{max-height:none}.askbar .rec1{max-width:100%}.tb .r{margin-left:0}.nw{flex-direction:column;gap:12px}}
 `;
 
 export function casePage(c: { id: string; title: string; mode: string }, nonce: string): string {
@@ -201,7 +221,7 @@ function ago(t){var s=Math.round((Date.now()-t)/1000);if(s<60)return"now";if(s<3
 function fail(e){if(e.status===401)signIn();else if(e.status===403)notListed(e.message);else if(e.status===410)gone(e.message);else app.replaceChildren(el("div",{class:"gate"},[el("h2",{text:"Something went wrong"}),el("p",{text:e.message})]))}
 function load(){api("/state").then(take).catch(fail)}
 // The people and the rounds decide what the page shows. The tickets in the round links change on every answer, so they stay out.
-function signature(s){return JSON.stringify([s.title,s.mode,s.ask,s.status,s.decided,s.comments_closed,s.viewer,s.comments,s.rounds.map(function(r){return[r.seq,r.label,r.variant,r.ask,r.entry]})])}
+function signature(s){return JSON.stringify([s.title,s.mode,s.ask,s.status,s.decided,s.comments_closed,s.viewer,s.comments,s.answers,s.rounds.map(function(r){return[r.seq,r.label,r.variant,r.ask,r.entry]})])}
 function take(s){
   var next=signature(s),changed=next!==sig;
   sig=next;S=s;
@@ -270,7 +290,7 @@ function roundName(r){return r.label&&r.label!=="Round "+r.seq?r.label:""}
 function roundTitle(r){var n=roundName(r);return "Round "+r.seq+(n?" · "+n:"")+(r.variant&&r.variant!=="main"?" ("+r.variant+")":"")}
 
 function draw(){
-  document.getElementById("mode").textContent=S.mode==="emails"?"Only listed emails":"Anyone with the link";
+  document.getElementById("mode").textContent=S.mode==="emails"?"Only listed emails":S.answer_mode==="personal_link"?"Personal links":"Anyone with the link";
   var you=document.getElementById("you");
   if(S.viewer){you.hidden=false;you.textContent=S.viewer.name+(S.viewer.kind==="guest"?" · guest":S.viewer.kind==="owner"?" · owner":"")}else you.hidden=true;
   document.getElementById("out").hidden=!(S.viewer&&S.viewer.signed_in);
@@ -286,8 +306,8 @@ function draw(){
   if(!keep){
     frame=el("iframe",{src:current.src,sandbox:"allow-scripts",title:"Round "+current.seq,referrerpolicy:"no-referrer"});
     frame._seq=current.seq;frameH=0;
-    slots={ask:el("div",{class:"slot slot-ask"}),tb:el("div",{class:"slot slot-tb"}),late:el("div",{class:"slot"}),fab:el("div",{class:"slot"})};
-    wrapEl=el("div",{class:"wrap"+(xp?" xp":"")+(xp&&pan?" pan":"")+(!xp&&folded()?" folded":"")},[el("section",{class:"main"},[slots.ask,slots.tb,slots.late,el("div",{class:"frame"},[frame])]),side(),slots.fab]);
+    slots={ask:el("div",{class:"slot slot-ask"}),tb:el("div",{class:"slot slot-tb"}),late:el("div",{class:"slot"}),card:el("div",{class:"slot"}),fab:el("div",{class:"slot"})};
+    wrapEl=el("div",{class:"wrap"+(xp?" xp":"")+(xp&&pan?" pan":"")+(!xp&&folded()?" folded":"")},[el("section",{class:"main"},[slots.ask,slots.tb,slots.late,slots.card,el("div",{class:"frame"},[frame])]),side(),slots.fab]);
     app.replaceChildren(wrapEl);
   }else{
     wrapEl.replaceChild(side(),wrapEl.querySelector(".side"));
@@ -304,23 +324,33 @@ function fillSlots(){
   slots.tb.replaceChildren(t);
   slots.late.replaceChildren.apply(slots.late,l?[l]:[]);
   slots.fab.replaceChildren(fabBtn());
+  slots.card.replaceChildren(viewCard());
 }
 
 // --- the ask: one bar, and the full ask when the person opens it ---
-function askOpen(){return sget("waggle-ask:")==="1"}
+function recOf(opts){for(var i=0;i<(opts||[]).length;i++)if(opts[i].recommended)return opts[i];return null}
+// "I recommend <option>: <reason>." The reason is the recommendation text. Without an option title the reason stands alone.
+function recLine(title,reason){
+  var r=(reason||"").trim();
+  while(r&&(r.charAt(r.length-1)==="."||r.charAt(r.length-1)===" "))r=r.slice(0,-1);
+  return "I recommend "+(title?title+(r?": "+r:""):r)+".";
+}
+function itemRec(it){var o=recOf(it.options);return o||it.recommendation?el("p",{class:"hint",text:recLine(o?o.title:"",it.recommendation)}):null}
+function askOpen(){var v=sget("waggle-ask:");return v===null?canAnswer():v==="1"}
 function askSection(){
   var last=isLatest(), a=last?(S.ask||current.ask):current.ask, d=last&&S.status==="decided"?S.decided:null;
   if(!a&&!d)return null;
   var open=askOpen(), opts=a&&a.options||[], rec=null;
   for(var i=0;i<opts.length;i++)if(opts[i].recommended){rec=opts[i];break}
-  var recText=rec?rec.title:a&&a.recommendation||"";
+  var recText=rec||(a&&a.recommendation)?recLine(rec?rec.title:"",a&&a.recommendation):"";
   var chosen=d?(d.options||[]).join(", "):"";
   var bar=el("div",{class:"askbar"+(d?" done":"")});
   var ic=el("span",{});ic.innerHTML=icon(d?"done":"ask");ic.style.display="inline-flex";
   bar.appendChild(ic);
   bar.appendChild(el("span",{class:"q",title:a?a.need:"",text:d?"Decided: "+(chosen||"Answered"):firstLine(a.need)}));
-  if(!d&&opts.length)bar.appendChild(el("span",{class:"pill",text:opts.length+(opts.length===1?" option":" options")}));
-  if(!d&&recText)bar.appendChild(el("span",{class:"rec1",text:"I recommend "+recText}));
+  if(!d&&a&&a.items&&a.items.length)bar.appendChild(el("span",{class:"pill",text:a.items.length+" items"}));
+  else if(!d&&opts.length)bar.appendChild(el("span",{class:"pill",text:opts.length+(opts.length===1?" option":" options")}));
+  if(!d&&recText)bar.appendChild(el("span",{class:"rec1",text:recText}));
   var show=el("button",{class:"primary",type:"button","aria-expanded":String(open),text:open?"Hide":"Show",onclick:function(){sset("waggle-ask:",open?"0":"1");fillSlots()}});
   bar.appendChild(show);
   return el("div",{class:"askwrap"},open?[bar,askBlock(a,d)]:[bar]);
@@ -342,7 +372,16 @@ function askBlock(a,d){
     var cols=[el("div",{},[el("div",{class:"k",text:past?"Asked":"Need from you"}),el("p",{text:a.need})])];
     if(a.why)cols.push(el("div",{},[el("div",{class:"k",text:"Why I can’t decide"}),el("p",{text:a.why})]));
     parts.push(el("div",{class:"nw"},cols));
-    if(opts.length)parts.push(el("div",{class:"opts"},opts.map(function(o){
+    if(a.items&&a.items.length){
+      // On a computer the answer panel shows each item, so the ask area keeps only the overall need.
+      var dup=canAnswer()?" dup":"";
+      a.items.forEach(function(it,n){
+        var io=it.options||[];
+        parts.push(el("div",{class:"item"+dup},[el("div",{class:"k",text:"Item "+(n+1)+" of "+a.items.length}),el("b",{text:it.need}),it.why?el("p",{text:it.why}):null,itemRec(it)]));
+        if(io.length&&!canAnswer())parts.push(el("div",{class:"opts"},io.map(function(o){
+          return el("div",{class:"opt"+(o.recommended?" rc":"")},[el("b",{text:o.title+(o.recommended?" · recommended":"")}),el("p",{text:o.label})])})));
+      });
+    }else if(opts.length&&!canAnswer())parts.push(el("div",{class:"opts"},opts.map(function(o){
       return el("div",{class:"opt"+(o.recommended?" rc":"")},[el("b",{text:o.title+(o.recommended?" · recommended":"")}),el("p",{text:o.label})])})));
   }
   return el("div",{class:"ask"+(past?" past":"")},parts);
@@ -451,7 +490,7 @@ window.addEventListener("keydown",function(ev){
   if((ev.key==="f"||ev.key==="F")&&!xp&&wrapEl&&tag!=="INPUT"&&tag!=="TEXTAREA"&&tag!=="SELECT"&&!(t&&t.isContentEditable)){ev.preventDefault();setXp(true)}
 });
 // The comment panel folds to a thin rail. The choice stays for this case in this tab.
-function folded(){return sget("waggle-fold:")==="1"}
+function folded(){return sget("waggle-fold:")==="1"&&!canAnswer()}
 function setFolded(on){sset("waggle-fold:",on?"1":"0");if(wrapEl)wrapEl.classList.toggle("folded",on&&!xp);refreshSide()}
 function rootsOfRound(){return S.comments.filter(function(c){return c.round_seq===current.seq&&!c.parent_id})}
 // On a phone the frame is as tall as its page, so the page scrolls as one and leaves no blank area.
@@ -574,10 +613,85 @@ function side(){
     head.push(el("div",{style:"padding-top:10px"},[cl]));
   }
   head.push(el("span",{style:"flex:1"}));head.push(ctl);
-  var kidsOfSide=[el("div",{class:"sidehead"},head),composer()];
+  var kidsOfSide=[el("div",{class:"sidehead"},head)];
+  if(canAnswer())kidsOfSide.unshift(answerPanel());
+  kidsOfSide.push(composer());
   if(paused)kidsOfSide.push(el("div",{class:"note",text:"Paused. Reload for new comments."}));
   kidsOfSide.push(list);
   return el("aside",{class:"side"},kidsOfSide);
+}
+
+// --- answering (WAG-420): a person the owner let answer picks an option or writes a reply ---
+var picked=null,aDraft="",sentNote=null;
+function canAnswer(){
+  var a=S&&current?(isLatest()?(S.ask||current.ask):current.ask):null;
+  return !!(S&&S.viewer&&S.viewer.can_answer&&S.status!=="decided"&&a&&isLatest());
+}
+var pickedItems={},itemDrafts={};
+function answerPanel(){
+  var a=S.ask||current.ask,who=S.viewer.name;
+  var multi=!!(a.items&&a.items.length>1);
+  var opts=multi?[]:(a.options||[]);
+  var head=el("div",{class:"ahead"},[el("div",{class:"label",text:"Your answer"}),el("span",{class:"chip you",text:"Answering as "+who})]);
+  var kids=[head];
+  if(sentNote){kids.push(el("div",{class:"sent",role:"status",text:sentNote}))}
+  var err=el("div",{class:"err"});
+  var send=el("button",{class:"primary",type:"button",text:"Send answer"});
+  var hint=el("span",{class:"hint",text:""});
+  function ready(){
+    if(multi){send.disabled=!a.items.every(function(it){return pickedItems[it.id]||(itemDrafts[it.id]||"").trim()});hint.textContent="Answer every item";return}
+    send.disabled=!(picked||t.value.trim());hint.textContent=picked?"Picked: "+picked:"Pick one or write a reply";
+  }
+  function optionButtons(list,on,set,label){
+    return el("div",{class:"aopts",role:"radiogroup","aria-label":label},list.map(function(o){
+      var sel=on()===o.title;
+      return el("button",{class:"aopt"+(sel?" on":"")+(o.recommended?" rc":""),type:"button",role:"radio","aria-checked":String(sel),onclick:function(){set(sel?null:o.title);refreshSide()}},[el("b",{text:o.title+(o.recommended?" · recommended":"")}),el("span",{text:o.label})])}));
+  }
+  function area(placeholder,get,set){
+    var x=el("textarea",{rows:"2",placeholder:placeholder,maxlength:"4000"});
+    x.addEventListener("input",function(){set(x.value);x.style.height="auto";x.style.height=Math.min(x.scrollHeight,104)+"px";ready()});
+    x.addEventListener("keydown",function(ev){ev.stopPropagation();if(ev.key==="Enter"&&(ev.metaKey||ev.ctrlKey)&&!send.disabled){ev.preventDefault();post()}});
+    if(get())x.value=get();
+    return x;
+  }
+  var t=null;
+  if(multi){
+    a.items.forEach(function(it,n){
+      var io=it.options||[];
+      kids.push(el("div",{class:"item"},[el("div",{class:"k",text:"Item "+(n+1)+" of "+a.items.length}),el("b",{text:it.need}),it.why?el("p",{text:it.why}):null,itemRec(it)]));
+      if(io.length)kids.push(optionButtons(io,function(){return pickedItems[it.id]||null},function(v){if(v)pickedItems[it.id]=v;else delete pickedItems[it.id]},"Options for item "+(n+1)));
+      kids.push(area(io.length?"Or write a reply":"Write your reply",function(){return itemDrafts[it.id]||""},function(v){itemDrafts[it.id]=v}));
+    });
+  }else{
+    if(opts.length)kids.push(optionButtons(opts,function(){return picked},function(v){picked=v},"Options"));
+    t=area(opts.length?"Or write a reply":"Write your reply",function(){return aDraft},function(v){aDraft=v});
+    t.setAttribute("data-key","answer");
+    kids.push(t);
+  }
+  function post(){
+    send.disabled=true;err.textContent="";
+    var b={},shown;
+    if(multi){
+      b.items=a.items.map(function(it){var x={item_id:it.id};if(pickedItems[it.id])x.option=pickedItems[it.id];var w=(itemDrafts[it.id]||"").trim();if(w)x.body=w;return x});
+      shown="your answers";
+    }else{
+      if(picked)b.option=picked;if(t.value.trim())b.body=t.value.trim();
+      shown=picked||"your reply";
+    }
+    api("/answers",{method:"POST",body:JSON.stringify(b)}).then(function(){sentNote="Sent: "+shown+". The first answer decides.";picked=null;aDraft="";pickedItems={};itemDrafts={};load();refreshSide()}).catch(function(e){err.textContent=e.status===409?"This case already has a decision.":e.message;send.disabled=false;if(e.status===409)load()});
+  }
+  send.addEventListener("click",post);
+  ready();
+  kids.push(err,el("div",{class:"row"},[hint,send]));
+  var log=(S.answers||[]);
+  if(log.length)kids.push(el("div",{class:"alog"},log.map(function(x){return el("span",{text:x.author_name+(x.items?" answered "+x.items.length+" items":x.option?" picked "+x.option:" replied")+" · "+ago(x.created_at)})})));
+  return el("div",{class:"answer"},kids);
+}
+// On a phone the page is a card. It opens full screen, where the comment pins work as on a computer.
+function viewCard(){
+  var b=el("button",{class:"viewcard",type:"button",onclick:function(){setXp(true)}},[el("span",{class:"t"},[el("b",{text:roundTitle(current)}),el("small",{text:"Open the page full screen to read it and add comments"})])]);
+  b.insertAdjacentHTML("beforeend",icon("expand"));
+  return b;
 }
 
 function composer(){
@@ -633,7 +747,7 @@ window.addEventListener("message",function(ev){
     if(had)sendBoxes();
   }else return;
   if(xp&&!pan)setPan(true);else if(!xp&&folded())setFolded(false);
-  var aside=document.querySelector(".side");if(aside&&aside.children[1]){var c=composer();aside.replaceChild(c,aside.children[1]);if(c._focus){c._focus.focus();var n=c._focus.value.length;c._focus.setSelectionRange(n,n)}}
+  var aside=document.querySelector(".side"),old=aside&&aside.querySelector(".compose");if(old){var c=composer();aside.replaceChild(c,old);if(c._focus){c._focus.focus();var n=c._focus.value.length;c._focus.setSelectionRange(n,n)}}
 });
 load();
 })();`;

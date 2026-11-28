@@ -1512,6 +1512,40 @@ CREATE INDEX idx_usage_ask ON usage(ask_h);
     // Additive. An older daemon ignores the index, so a rollback is safe.
     sql: `CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id, type, at);`,
   },
+  {
+    version: 59,
+    // Guest answers from the shared page (WAG-420). relay_answers keeps every answer the relay sent, keyed by the
+    // relay's answer id so a fetch is idempotent. The first answer on a case that waits makes the reply and keeps
+    // its reply_id; the others are kept with their name and time and make no reply. relay_shares.answer_mode is who
+    // may answer: signed_in (people invited) or personal_link. Additive.
+    sql: "",
+    up: (db) => {
+      db.exec(`
+CREATE TABLE IF NOT EXISTS relay_answers (
+  id TEXT PRIMARY KEY,
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  reply_id TEXT,
+  round_seq INTEGER NOT NULL,
+  author_name TEXT NOT NULL,
+  author_kind TEXT NOT NULL,
+  author_email TEXT,
+  option_title TEXT,
+  body TEXT,
+  items_json TEXT,
+  created_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_relay_answers_case ON relay_answers(case_id, created_ms);
+CREATE INDEX IF NOT EXISTS idx_relay_answers_reply ON relay_answers(reply_id);`);
+      // ALTER TABLE has no IF NOT EXISTS, so a column is added only when it is missing.
+      // items_json: a case with several items takes one answer with one reply for each item.
+      const answerCols = db.query("PRAGMA table_info(relay_answers)").all() as { name: string }[];
+      if (!answerCols.some((c) => c.name === "items_json")) db.exec("ALTER TABLE relay_answers ADD COLUMN items_json TEXT");
+      const cols = db.query("PRAGMA table_info(relay_shares)").all() as { name: string }[];
+      if (!cols.some((c) => c.name === "answer_mode")) {
+        db.exec("ALTER TABLE relay_shares ADD COLUMN answer_mode TEXT NOT NULL DEFAULT 'signed_in'");
+      }
+    },
+  },
 ];
 
 export function migrate(db: Database): void {

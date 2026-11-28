@@ -210,7 +210,7 @@ describe("content origin", () => {
     const c = await newCase();
     const html = await (await call(`/d/${c.id}`)).text();
     for (const copy of [
-      "askbar", "I recommend ", "Show", "Hide", "Decided: ", " options",
+      "askbar", "I recommend ", "Personal links", "title+(r?\": \"+r", "Show", "Hide", "Decided: ", " options",
       "Latest", "Earlier rounds (", "Rounds, newest first", "Today, ", "Yesterday, ",
       "You are viewing round ", "Comments here go to round ", "Go to latest",
       "Comment on an area", "Open in new tab", "noopener", "Expand", "Exit", "Esc", "Comments \"+",

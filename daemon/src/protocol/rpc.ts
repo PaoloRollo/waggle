@@ -832,6 +832,26 @@ export type ConnectorsStatusResult = z.infer<typeof ConnectorsStatusResult>;
 // and only for a case the operator shared. The owner key goes to the secret store and never comes back.
 export const SharingMode = z.enum(["link", "emails"]);
 export type SharingMode = z.infer<typeof SharingMode>;
+// WAG-420: who may answer on the page. "signed_in" (default): people invited, signed in with an account.
+// "personal_link": anyone with their own link, which needs mode "link".
+export const SharingAnswerMode = z.enum(["signed_in", "personal_link"]);
+export type SharingAnswerMode = z.infer<typeof SharingAnswerMode>;
+// One answer from the page, kept with who gave it and when. The first one while the case waits made the reply.
+export const SharedAnswer = z.object({
+  id: z.string(),
+  author_name: z.string(),
+  // "member" (a signed-in account) or "person" (a personal link).
+  author_kind: z.enum(["member", "person"]),
+  author_email: z.string().nullable(),
+  option: z.string().nullable(),
+  body: z.string().nullable(),
+  created_at: z.string(),
+  // True for the answer that made the reply the agent got.
+  decided: z.boolean(),
+});
+export type SharedAnswer = z.infer<typeof SharedAnswer>;
+export const PersonLink = z.object({ name: z.string(), url: z.string() });
+export type PersonLink = z.infer<typeof PersonLink>;
 // Where a comment points: a quote with its context, or an area box. Both are optional.
 export const SharedCommentBox = z.object({
   x: z.number(),
@@ -892,7 +912,13 @@ export const AccountEmptyParams = z.object({}).strict();
 export const AccountStopShareParams = z.object({ relay_id: z.string().min(1) }).strict();
 export type AccountStopShareParams = z.infer<typeof AccountStopShareParams>;
 export const SharingUpdateParams = z
-  .object({ case_id: z.string().min(1), mode: SharingMode, emails: z.array(z.string().max(200)).max(50).optional() })
+  .object({
+    case_id: z.string().min(1),
+    mode: SharingMode,
+    emails: z.array(z.string().max(200)).max(50).optional(),
+    answer_mode: SharingAnswerMode.optional(),
+    people: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+  })
   .strict();
 export type SharingUpdateParams = z.infer<typeof SharingUpdateParams>;
 export const SharingOpenPageParams = z.object({ case_id: z.string().min(1) }).strict();
@@ -903,6 +929,11 @@ export const CaseShare = z.object({
   url: z.string(),
   mode: SharingMode,
   emails: z.array(z.string()),
+  // WAG-420: who may answer on the page.
+  answer_mode: SharingAnswerMode,
+  // The personal links, one per name. The daemon keeps them in the Keychain (never in knock.db): the relay keeps only
+  // a hash. Stop sharing or delete removes them.
+  links: z.array(PersonLink),
   // False when this Mac no longer has the owner key: the link cannot be stopped from here (WAG-391).
   stoppable: z.boolean(),
 });
@@ -920,6 +951,8 @@ export const SharingState = z.object({
   share: CaseShare.nullable(),
   // The team's comments. They stay after Stop sharing (WAG-391).
   comments: z.array(SharedComment),
+  // WAG-420: every answer from the page, oldest first. Empty for an older daemon.
+  answers: z.array(SharedAnswer),
   // The last problem with the relay for this case, in one plain line, or null.
   error: z.string().nullable(),
   // Rounds the relay can never take (too big, too many files), each with a plain reason (WAG-391).
@@ -965,7 +998,13 @@ export type SharingGetParams = z.infer<typeof SharingGetParams>;
 export const SharingSetEnabledParams = z.object({ enabled: z.boolean() }).strict();
 export type SharingSetEnabledParams = z.infer<typeof SharingSetEnabledParams>;
 export const SharingStartParams = z
-  .object({ case_id: z.string().min(1), mode: SharingMode, emails: z.array(z.string().max(200)).max(50).optional() })
+  .object({
+    case_id: z.string().min(1),
+    mode: SharingMode,
+    emails: z.array(z.string().max(200)).max(50).optional(),
+    answer_mode: SharingAnswerMode.optional(),
+    people: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+  })
   .strict();
 export type SharingStartParams = z.infer<typeof SharingStartParams>;
 export const SharingStopParams = z.object({ case_id: z.string().min(1) }).strict();

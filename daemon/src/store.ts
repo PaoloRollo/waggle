@@ -3025,13 +3025,13 @@ export class Store {
     return (this.db.query(`SELECT * FROM relay_shares ORDER BY created_at`).all() as RelayShareRow[]).map(rowToRelayShare);
   }
 
-  saveRelayShare(share: Pick<RelayShare, "case_id" | "relay_id" | "url" | "mode" | "emails"> & Partial<Pick<RelayShare, "root_case_id" | "ask_sig">>): void {
+  saveRelayShare(share: Pick<RelayShare, "case_id" | "relay_id" | "url" | "mode" | "emails"> & Partial<Pick<RelayShare, "root_case_id" | "ask_sig" | "answer_mode">>): void {
     this.db
       .query(
-        `INSERT OR REPLACE INTO relay_shares (case_id, relay_id, url, mode, emails_json, since, since_id, created_at, root_case_id, ask_sig)
-         VALUES (?, ?, ?, ?, ?, 0, '', ?, ?, ?)`,
+        `INSERT OR REPLACE INTO relay_shares (case_id, relay_id, url, mode, emails_json, since, since_id, created_at, root_case_id, ask_sig, answer_mode)
+         VALUES (?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?)`,
       )
-      .run(share.case_id, share.relay_id, share.url, share.mode, JSON.stringify(share.emails), new Date().toISOString(), share.root_case_id ?? null, share.ask_sig ?? null);
+      .run(share.case_id, share.relay_id, share.url, share.mode, JSON.stringify(share.emails), new Date().toISOString(), share.root_case_id ?? null, share.ask_sig ?? null, share.answer_mode ?? "signed_in");
   }
 
   // What was last sent to the relay for a case, so a change is noticed (the ask) and a retry is not a repeat (the outcome).
@@ -3079,8 +3079,88 @@ export class Store {
     })();
   }
 
-  updateRelayShare(caseId: string, mode: "link" | "emails", emails: string[]): void {
+  updateRelayShare(caseId: string, mode: "link" | "emails", emails: string[], answerMode?: "signed_in" | "personal_link"): void {
     this.db.query(`UPDATE relay_shares SET mode = ?, emails_json = ? WHERE case_id = ?`).run(mode, JSON.stringify(emails), caseId);
+    if (answerMode !== undefined) this.db.query(`UPDATE relay_shares SET answer_mode = ? WHERE case_id = ?`).run(answerMode, caseId);
+  }
+
+  // --- answers from the shared page (WAG-420) ---
+
+  // Keeps each answer once (by the relay's id). The first answer, while the case waits for the human, makes the
+  // reply, with the same path an answer in the app takes: reply.state_changed wakes the agent. Every later answer is
+  // only kept, with its name and time: it never changes the reply. Returns how many answers were new.
+  addRelayAnswers(caseId: string, answers: RelayAnswerInput[], isRoot = true): number {
+    if (answers.length === 0) return 0;
+    const relayId = (this.db.query(`SELECT relay_id FROM relay_shares WHERE case_id = ?`).get(caseId) as { relay_id: string } | null)?.relay_id ?? null;
+    let added = 0;
+    const sorted = [...answers].sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1));
+    for (const a of sorted) {
+      // Same rule as comments: the case that uploaded the round owns the answer. A follow-up has other rounds.
+      const mine = this.db.query(`SELECT 1 FROM relay_rounds WHERE case_id = ? AND relay_seq = ?`).get(caseId, a.round_seq) !== null;
+      if (!mine) {
+        const other =
+          relayId !== null &&
+          this.db
+            .query(`SELECT 1 FROM relay_rounds rr JOIN relay_shares s ON s.case_id = rr.case_id WHERE s.relay_id = ? AND rr.relay_seq = ? AND rr.case_id != ?`)
+            .get(relayId, a.round_seq, caseId) !== null;
+        if (other || !isRoot) continue;
+      }
+      if (this.db.query(`SELECT 1 FROM relay_answers WHERE id = ?`).get(a.id) !== null) continue;
+      added += 1;
+      const itemList = a.items ?? [];
+      const detail = this.getCase(caseId);
+      const items = detail?.case.items ?? [];
+      // A page answer for several items is shown in the app as one line per item.
+      const summary = itemList.length > 0 ? itemList.map((i) => `${items.find((x) => x.id === i.item_id)?.question ?? i.item_id}: ${[i.option ?? "", i.body ?? ""].filter((t) => t !== "").join(". ")}`).join("; ") : null;
+      this.db
+        .query(
+          `INSERT INTO relay_answers (id, case_id, reply_id, round_seq, author_name, author_kind, author_email, option_title, body, items_json, created_ms)
+           VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(a.id, caseId, a.round_seq, a.author_name, a.author_kind, a.author_email, itemList.length > 0 ? null : a.option, summary ?? a.body, itemList.length > 0 ? JSON.stringify(itemList) : null, a.created_at);
+      if (!detail || detail.case.status !== "needs_you") continue;
+      // The first answer decides: once it makes a reply the case no longer waits, so a later one is only kept.
+      let content: Partial<CreateReplyInput>;
+      if (itemList.length > 0) {
+        // The same item_answers an answer in the app sends: one choice, or the written text, for each item.
+        const item_answers: ItemAnswer[] = [];
+        for (const i of itemList) {
+          const item = items.find((x) => x.id === i.item_id);
+          const wanted = (i.option ?? "").trim().toLowerCase();
+          const option = item?.options.find((o) => (o.title ?? o.label).trim().toLowerCase() === wanted || o.label.trim().toLowerCase() === wanted);
+          const note = (i.body ?? "").trim();
+          if (item?.select === "reply") item_answers.push({ item_id: i.item_id, text: [i.option ?? "", note].filter((t) => t !== "").join(": ") || "(no reply)" });
+          else if (option !== undefined) item_answers.push({ item_id: i.item_id, ...(item?.select === "many" ? { choices: [option.id] } : { choice: option.id }), ...(note !== "" ? { note } : {}), confirmed: true });
+          else item_answers.push({ item_id: i.item_id, text: [i.option ?? "", note].filter((t) => t !== "").join(": ") || "(no reply)" });
+        }
+        content = { item_answers };
+      } else {
+        const wanted = (a.option ?? "").trim().toLowerCase();
+        const option = wanted === "" ? undefined : detail.case.options.find((o) => (o.title ?? o.label).trim().toLowerCase() === wanted || o.label.trim().toLowerCase() === wanted);
+        // An option the case no longer offers is kept as words, so the agent still reads what the person meant.
+        const text = [option === undefined && a.option ? a.option : "", a.body ?? ""].filter((t) => t.trim() !== "").join(": ");
+        content = { ...(option !== undefined ? { choice: option.id } : {}), ...(text !== "" ? { message: text } : {}) };
+      }
+      try {
+        const reply = this.submitReply(caseId, {
+          idempotency_key: `relay-answer:${caseId}:${a.id}`,
+          ...content,
+          intent: "decision",
+          comments: [],
+          captures: [],
+          source: "mac",
+        });
+        this.db.query(`UPDATE relay_answers SET reply_id = ? WHERE id = ?`).run(reply.id, a.id);
+      } catch (err) {
+        if (!(err instanceof ChoiceNotOfferedError)) throw err;
+      }
+    }
+    return added;
+  }
+
+  // The answers kept for a case, oldest first.
+  relayAnswers(caseId: string): RelayAnswerRow[] {
+    return this.db.query(`SELECT * FROM relay_answers WHERE case_id = ? ORDER BY created_ms, id`).all(caseId) as RelayAnswerRow[];
   }
 
   getRelayShareByRelayId(relayId: string): RelayShare | null {
@@ -3735,6 +3815,8 @@ export interface RelayShare {
   url: string;
   mode: "link" | "emails";
   emails: string[];
+  // WAG-420: who may answer on the page.
+  answer_mode: "signed_in" | "personal_link";
   // The newest comment time (ms) the daemon has fetched. The next fetch asks for newer ones.
   since: number;
   // The id of the newest comment at that time. Together they make the cursor, so two comments in one
@@ -3756,6 +3838,7 @@ interface RelayShareRow {
   url: string;
   mode: "link" | "emails";
   emails_json: string;
+  answer_mode: "signed_in" | "personal_link";
   since: number;
   since_id: string;
   created_at: string;
@@ -3763,6 +3846,33 @@ interface RelayShareRow {
   ask_sig: string | null;
   outcome_sig: string | null;
   comments_closed: number;
+}
+
+export interface RelayAnswerInput {
+  id: string;
+  round_seq: number;
+  author_name: string;
+  author_kind: "member" | "person";
+  author_email: string | null;
+  option: string | null;
+  body: string | null;
+  // WAG-420: one reply for each item of a case with several items. Empty for a single ask.
+  items?: { item_id: string; option: string | null; body: string | null }[];
+  created_at: number;
+}
+
+export interface RelayAnswerRow {
+  id: string;
+  case_id: string;
+  reply_id: string | null;
+  round_seq: number;
+  author_name: string;
+  author_kind: "member" | "person";
+  author_email: string | null;
+  option_title: string | null;
+  body: string | null;
+  items_json: string | null;
+  created_ms: number;
 }
 
 export interface RelayCommentInput {
@@ -3809,6 +3919,7 @@ function rowToRelayShare(row: RelayShareRow): RelayShare {
     url: row.url,
     mode: row.mode,
     emails: JSON.parse(row.emails_json) as string[],
+    answer_mode: row.answer_mode ?? "signed_in",
     since: row.since,
     since_id: row.since_id,
     created_at: row.created_at,
@@ -4303,6 +4414,9 @@ function rowToReply(db: Database, row: ReplyRow, withImages = true): Reply {
     .query(`SELECT * FROM comments WHERE reply_id = ? ORDER BY n`)
     .all(row.id)
     .map((c) => rowToComment(c as CommentRow));
+  const by = db.query(`SELECT author_name, author_kind, author_email FROM relay_answers WHERE reply_id = ?`).get(row.id) as
+    | { author_name: string; author_kind: "member" | "person"; author_email: string | null }
+    | null;
   return {
     id: row.id,
     case_id: row.case_id,
@@ -4320,6 +4434,7 @@ function rowToReply(db: Database, row: ReplyRow, withImages = true): Reply {
     ...(row.ruled_out_json != null ? { ruled_out: JSON.parse(row.ruled_out_json) as string[] } : {}),
     ...(row.format !== null ? { format: row.format } : {}),
     source: row.source,
+    ...(by ? { answered_by: { name: by.author_name, kind: by.author_kind, ...(by.author_email ? { email: by.author_email } : {}) } } : {}),
     state: row.state,
     ...(row.reason !== null ? { reason: row.reason } : {}),
     created_at: row.created_at,
@@ -4538,6 +4653,10 @@ function formatReplyContent(
   }
   const lines: string[] = [];
   lines.push(`Reply to "${caseRow.title}" (case ${reply.case_id})`);
+  if (reply.answered_by !== undefined) {
+    const via = reply.answered_by.kind === "person" ? "personal link" : reply.answered_by.email ? `account ${reply.answered_by.email}` : "account";
+    lines.push(`Answered by: ${reply.answered_by.name} (${via}, on the shared page)`);
+  }
   if (reply.intent === "discuss") lines.push(...discussLines(reply, options, items));
   if (isFeedbackReply(caseRow, reply, items)) lines.push(FEEDBACK_REPLY_LINE);
   const sent = reply.item_answers !== undefined && reply.item_answers.length > 0 ? reply.item_answers : undefined;

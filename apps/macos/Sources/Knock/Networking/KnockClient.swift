@@ -712,8 +712,13 @@ extension KnockClient {
         try await call("sharing.set_enabled", params: SharingSetEnabledParams(enabled: enabled))
     }
 
-    func sharingStart(caseId: String, mode: SharingMode, emails: [String]) async throws -> SharingState {
-        try await call("sharing.start", params: SharingStartParams(caseId: caseId, mode: mode, emails: emails), timeout: .seconds(60))
+    func sharingStart(
+        caseId: String, mode: SharingMode, emails: [String], answerMode: SharingAnswerMode? = nil, people: [String]? = nil
+    ) async throws -> SharingState {
+        try await call(
+            "sharing.start",
+            params: SharingStartParams(caseId: caseId, mode: mode, emails: emails, answerMode: answerMode, people: people),
+            timeout: .seconds(60))
     }
 
     func sharingStop(caseId: String) async throws -> SharingState {
@@ -721,8 +726,13 @@ extension KnockClient {
     }
 
     /// Uploads rounds that are not up yet and fetches the team's new comments.
-    func sharingUpdate(caseId: String, mode: SharingMode, emails: [String]?) async throws -> SharingState {
-        try await call("sharing.update", params: SharingUpdateParams(caseId: caseId, mode: mode, emails: emails), timeout: .seconds(60))
+    func sharingUpdate(
+        caseId: String, mode: SharingMode, emails: [String]?, answerMode: SharingAnswerMode? = nil, people: [String]? = nil
+    ) async throws -> SharingState {
+        try await call(
+            "sharing.update",
+            params: SharingUpdateParams(caseId: caseId, mode: mode, emails: emails, answerMode: answerMode, people: people),
+            timeout: .seconds(60))
     }
 
     /// The one-time link that opens the shared page signed in as the owner.

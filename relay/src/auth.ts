@@ -65,6 +65,8 @@ export type Viewer = {
   limitKey: string;
   // True when an account session is behind it (the page shows Sign out).
   signedIn: boolean;
+  // True when the person opened a personal link (WAG-420).
+  personal?: boolean;
 };
 
 export const SESSION_DAYS = 30;
@@ -127,9 +129,9 @@ export async function viewer(env: Env, request: Request, c: CaseAccess): Promise
   }
   const token = readCookie(request, cookieName(c.id));
   if (token) {
-    const row = await env.DB.prepare("SELECT kind, name, email, token_hash FROM sessions WHERE token_hash = ? AND case_id = ? AND expires_at > ?")
+    const row = await env.DB.prepare("SELECT kind, name, email, token_hash, person FROM sessions WHERE token_hash = ? AND case_id = ? AND expires_at > ?")
       .bind(await sha256Hex(token), c.id, Date.now())
-      .first<{ kind: "guest" | "email" | "owner"; name: string | null; email: string | null; token_hash: string }>();
+      .first<{ kind: "guest" | "email" | "owner"; name: string | null; email: string | null; token_hash: string; person: number }>();
     // A guest session counts only while the case is in link mode. An emails case never accepts one.
     const allowed =
       row &&
@@ -142,8 +144,10 @@ export async function viewer(env: Env, request: Request, c: CaseAccess): Promise
         name: row.name ?? row.email ?? "Someone",
         email: row.email,
         userId: null,
-        limitKey: `s:${row.token_hash.slice(0, 16)}`,
+        // A personal link person has one limit on this case, however often the link is opened.
+        limitKey: row.person === 1 ? `p:${c.id}:${(row.name ?? "").toLowerCase()}` : `s:${row.token_hash.slice(0, 16)}`,
         signedIn: false,
+        personal: row.person === 1,
       };
     }
   }
@@ -153,14 +157,14 @@ export async function viewer(env: Env, request: Request, c: CaseAccess): Promise
 export async function startSession(
   env: Env,
   id: string,
-  v: { kind: "guest" | "owner"; name: string; email: string | null },
+  v: { kind: "guest" | "owner"; name: string; email: string | null; person?: boolean },
 ): Promise<string> {
   const token = randomToken();
   const now = Date.now();
   await env.DB.prepare(
-    "INSERT INTO sessions (token_hash, case_id, kind, name, email, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO sessions (token_hash, case_id, kind, name, email, created_at, expires_at, person) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   )
-    .bind(await sha256Hex(token), id, v.kind, v.name, v.email, now, now + SESSION_DAYS * 86400_000)
+    .bind(await sha256Hex(token), id, v.kind, v.name, v.email, now, now + SESSION_DAYS * 86400_000, v.person ? 1 : 0)
     .run();
   return sessionCookie(env, id, token, SESSION_DAYS * 86400);
 }
