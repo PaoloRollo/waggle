@@ -1518,7 +1518,9 @@ CREATE INDEX idx_usage_ask ON usage(ask_h);
     // relay's answer id so a fetch is idempotent. The first answer on a case that waits makes the reply and keeps
     // its reply_id; the others are kept with their name and time and make no reply. relay_shares.answer_mode is who
     // may answer: signed_in (people invited) or personal_link. Additive.
-    sql: `
+    sql: "",
+    up: (db) => {
+      db.exec(`
 CREATE TABLE IF NOT EXISTS relay_answers (
   id TEXT PRIMARY KEY,
   case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
@@ -1532,8 +1534,13 @@ CREATE TABLE IF NOT EXISTS relay_answers (
   created_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_relay_answers_case ON relay_answers(case_id, created_ms);
-CREATE INDEX IF NOT EXISTS idx_relay_answers_reply ON relay_answers(reply_id);
-ALTER TABLE relay_shares ADD COLUMN answer_mode TEXT NOT NULL DEFAULT 'signed_in';`,
+CREATE INDEX IF NOT EXISTS idx_relay_answers_reply ON relay_answers(reply_id);`);
+      // ALTER TABLE has no IF NOT EXISTS, so the column is added only when it is missing.
+      const cols = db.query("PRAGMA table_info(relay_shares)").all() as { name: string }[];
+      if (!cols.some((c) => c.name === "answer_mode")) {
+        db.exec("ALTER TABLE relay_shares ADD COLUMN answer_mode TEXT NOT NULL DEFAULT 'signed_in'");
+      }
+    },
   },
 ];
 
