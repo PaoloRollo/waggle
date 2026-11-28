@@ -94,11 +94,11 @@ export class FakeRelay {
 
   // WAG-420: a person answers on the page with a personal link (token) or as a signed-in account (email). Same
   // rules as the relay: the case must be open and the person allowed. Returns the status the relay would send.
-  answer(caseId: string, who: { token?: string; email?: string }, a: { option?: string; body?: string; at?: number }): number {
+  answer(caseId: string, who: { token?: string; email?: string }, a: { option?: string; body?: string; at?: number; items?: { item_id: string; option?: string | null; body?: string | null }[] }): number {
     const c = this.cases.get(caseId);
     if (!c) return 404;
     if (c.status === "decided") return 409;
-    if (a.option === undefined && (a.body ?? "").trim() === "") return 400;
+    if (a.items === undefined && a.option === undefined && (a.body ?? "").trim() === "") return 400;
     let name: string | undefined;
     let kind: "member" | "person" = "person";
     if (c.answerMode === "personal_link") name = who.token ? c.people.get(who.token) : undefined;
@@ -112,12 +112,19 @@ export class FakeRelay {
       round_seq: c.rounds[c.rounds.length - 1]?.seq ?? 1,
       option: a.option ?? null,
       body: a.body ?? null,
+      items: a.items ?? null,
       author_kind: kind,
       author_name: name,
       author_email: kind === "member" ? (who.email ?? null) : null,
       created_at: a.at ?? Date.now(),
     });
     return 201;
+  }
+
+  // The newest ask the daemon sent for a case: the last round's, else the case's.
+  askOf(caseId: string): unknown {
+    const c = this.cases.get(caseId);
+    return c?.rounds[c.rounds.length - 1]?.ask ?? c?.ask;
   }
 
   // The personal link of a name, as the daemon was given it.

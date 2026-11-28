@@ -3107,24 +3107,44 @@ export class Store {
       }
       if (this.db.query(`SELECT 1 FROM relay_answers WHERE id = ?`).get(a.id) !== null) continue;
       added += 1;
+      const itemList = a.items ?? [];
+      const detail = this.getCase(caseId);
+      const items = detail?.case.items ?? [];
+      // A page answer for several items is shown in the app as one line per item.
+      const summary = itemList.length > 0 ? itemList.map((i) => `${items.find((x) => x.id === i.item_id)?.question ?? i.item_id}: ${[i.option ?? "", i.body ?? ""].filter((t) => t !== "").join(". ")}`).join("; ") : null;
       this.db
         .query(
-          `INSERT INTO relay_answers (id, case_id, reply_id, round_seq, author_name, author_kind, author_email, option_title, body, created_ms)
-           VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO relay_answers (id, case_id, reply_id, round_seq, author_name, author_kind, author_email, option_title, body, items_json, created_ms)
+           VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(a.id, caseId, a.round_seq, a.author_name, a.author_kind, a.author_email, a.option, a.body, a.created_at);
-      const detail = this.getCase(caseId);
+        .run(a.id, caseId, a.round_seq, a.author_name, a.author_kind, a.author_email, itemList.length > 0 ? null : a.option, summary ?? a.body, itemList.length > 0 ? JSON.stringify(itemList) : null, a.created_at);
       if (!detail || detail.case.status !== "needs_you") continue;
       // The first answer decides: once it makes a reply the case no longer waits, so a later one is only kept.
-      const wanted = (a.option ?? "").trim().toLowerCase();
-      const option = wanted === "" ? undefined : detail.case.options.find((o) => (o.title ?? o.label).trim().toLowerCase() === wanted || o.label.trim().toLowerCase() === wanted);
-      // An option the case no longer offers is kept as words, so the agent still reads what the person meant.
-      const text = [option === undefined && a.option ? a.option : "", a.body ?? ""].filter((t) => t.trim() !== "").join(": ");
+      let content: Partial<CreateReplyInput>;
+      if (itemList.length > 0) {
+        // The same item_answers an answer in the app sends: one choice, or the written text, for each item.
+        const item_answers: ItemAnswer[] = [];
+        for (const i of itemList) {
+          const item = items.find((x) => x.id === i.item_id);
+          const wanted = (i.option ?? "").trim().toLowerCase();
+          const option = item?.options.find((o) => (o.title ?? o.label).trim().toLowerCase() === wanted || o.label.trim().toLowerCase() === wanted);
+          const note = (i.body ?? "").trim();
+          if (item?.select === "reply") item_answers.push({ item_id: i.item_id, text: [i.option ?? "", note].filter((t) => t !== "").join(": ") || "(no reply)" });
+          else if (option !== undefined) item_answers.push({ item_id: i.item_id, ...(item?.select === "many" ? { choices: [option.id] } : { choice: option.id }), ...(note !== "" ? { note } : {}), confirmed: true });
+          else item_answers.push({ item_id: i.item_id, text: [i.option ?? "", note].filter((t) => t !== "").join(": ") || "(no reply)" });
+        }
+        content = { item_answers };
+      } else {
+        const wanted = (a.option ?? "").trim().toLowerCase();
+        const option = wanted === "" ? undefined : detail.case.options.find((o) => (o.title ?? o.label).trim().toLowerCase() === wanted || o.label.trim().toLowerCase() === wanted);
+        // An option the case no longer offers is kept as words, so the agent still reads what the person meant.
+        const text = [option === undefined && a.option ? a.option : "", a.body ?? ""].filter((t) => t.trim() !== "").join(": ");
+        content = { ...(option !== undefined ? { choice: option.id } : {}), ...(text !== "" ? { message: text } : {}) };
+      }
       try {
         const reply = this.submitReply(caseId, {
           idempotency_key: `relay-answer:${caseId}:${a.id}`,
-          ...(option !== undefined ? { choice: option.id } : {}),
-          ...(text !== "" ? { message: text } : {}),
+          ...content,
           intent: "decision",
           comments: [],
           captures: [],
@@ -3836,6 +3856,8 @@ export interface RelayAnswerInput {
   author_email: string | null;
   option: string | null;
   body: string | null;
+  // WAG-420: one reply for each item of a case with several items. Empty for a single ask.
+  items?: { item_id: string; option: string | null; body: string | null }[];
   created_at: number;
 }
 
@@ -3849,6 +3871,7 @@ export interface RelayAnswerRow {
   author_email: string | null;
   option_title: string | null;
   body: string | null;
+  items_json: string | null;
   created_ms: number;
 }
 

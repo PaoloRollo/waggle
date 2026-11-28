@@ -1531,11 +1531,15 @@ CREATE TABLE IF NOT EXISTS relay_answers (
   author_email TEXT,
   option_title TEXT,
   body TEXT,
+  items_json TEXT,
   created_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_relay_answers_case ON relay_answers(case_id, created_ms);
 CREATE INDEX IF NOT EXISTS idx_relay_answers_reply ON relay_answers(reply_id);`);
-      // ALTER TABLE has no IF NOT EXISTS, so the column is added only when it is missing.
+      // ALTER TABLE has no IF NOT EXISTS, so a column is added only when it is missing.
+      // items_json: a case with several items takes one answer with one reply for each item.
+      const answerCols = db.query("PRAGMA table_info(relay_answers)").all() as { name: string }[];
+      if (!answerCols.some((c) => c.name === "items_json")) db.exec("ALTER TABLE relay_answers ADD COLUMN items_json TEXT");
       const cols = db.query("PRAGMA table_info(relay_shares)").all() as { name: string }[];
       if (!cols.some((c) => c.name === "answer_mode")) {
         db.exec("ALTER TABLE relay_shares ADD COLUMN answer_mode TEXT NOT NULL DEFAULT 'signed_in'");

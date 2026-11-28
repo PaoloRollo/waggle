@@ -136,6 +136,8 @@ const RelayAnswer = z.object({
   round_seq: z.number().int(),
   option: z.string().nullable().optional(),
   body: z.string().nullable().optional(),
+  // A case with several items: one reply for each item.
+  items: z.array(z.object({ item_id: z.string(), option: z.string().nullable().optional(), body: z.string().nullable().optional() })).nullable().optional(),
   author_kind: z.enum(["member", "person"]),
   author_name: z.string(),
   author_email: z.string().nullable().optional(),
@@ -162,6 +164,7 @@ export interface RelayOptions {
 }
 
 // The question the page shows beside the rounds. All text is cut to these lengths.
+const ASK_ITEMS_MAX = 12;
 const ASK_CAPS = { need: 600, why: 1000, recommendation: 300, title: 80, label: 600, options: 12 };
 
 export interface RelayAsk {
@@ -169,6 +172,8 @@ export interface RelayAsk {
   why?: string;
   recommendation?: string;
   options?: { title: string; label: string; recommended?: boolean }[];
+  // WAG-420: a case with several items sends each one, so the page shows each with its own question and options.
+  items?: { id: string; need: string; recommendation?: string; options?: { title: string; label: string; recommended?: boolean }[] }[];
 }
 
 function cut(text: string, max: number): string {
@@ -194,6 +199,25 @@ export function askForRelay(c: Case): RelayAsk | undefined {
     return [{ title, label, ...(picked.has(o.id) ? { recommended: true } : {}) }];
   });
   if (options.length > 0) ask.options = options;
+  const caseItems = c.items ?? [];
+  if (caseItems.length > 1) {
+    ask.items = caseItems.slice(0, ASK_ITEMS_MAX).map((item, n) => {
+      const rec = new Set(Array.isArray(item.recommendation) ? item.recommendation : item.recommendation ? [item.recommendation] : []);
+      const opts = item.options.slice(0, ASK_CAPS.options).flatMap((o) => {
+        const label = cut(o.label, ASK_CAPS.label);
+        if (label === "") return [];
+        return [{ title: cut(o.title ?? label, ASK_CAPS.title), label, ...(rec.has(o.id) ? { recommended: true } : {}) }];
+      });
+      // A "reply" item holds its suggested text in recommendation, so it is no option id there.
+      const why = cut(item.recommendation_why ?? "", ASK_CAPS.recommendation);
+      return {
+        id: item.id,
+        need: cut(item.question ?? "", ASK_CAPS.need) || `Question ${n + 1}`,
+        ...(why !== "" ? { recommendation: why } : {}),
+        ...(opts.length > 0 ? { options: opts } : {}),
+      };
+    });
+  }
   return ask;
 }
 
@@ -227,6 +251,12 @@ function secretName(relayId: string): string {
   return `relay-owner.${relayId}`;
 }
 
+// The personal links of a shared case: one Keychain item that holds a JSON list, next to the owner key.
+// A link never goes in knock.db or a log. The relay keeps only a hash of each token.
+function linksSecretName(relayId: string): string {
+  return `relay-links.${relayId}`;
+}
+
 export class RelaySharing {
   private baseUrl: string;
   private doFetch: typeof fetch;
@@ -241,8 +271,8 @@ export class RelaySharing {
   private retryAt = new Map<string, number>();
   // The request id and owner key of a share that has not finished. A retry sends the same two, so if the
   // first answer was lost the relay returns the same case (the key hash is part of the match). Memory only.
-  // The personal links the relay gave in this run, by relay id. The relay keeps only a hash, so they are never saved
-  // (not in knock.db, not in the Keychain). After a restart the owner makes the links again.
+  // The personal links by relay id. The relay keeps only a hash, so the Keychain is the only place that holds the
+  // plain links (next to the owner key). This map is a cache, so a state call does not read the Keychain each time.
   private personLinks = new Map<string, { name: string; url: string }[]>();
   private pendingShares = new Map<string, { requestId: string; key: string; sig: string }>();
   private errors = new Map<string, string>();
@@ -335,7 +365,7 @@ export class RelaySharing {
       enabled: this.enabled(),
       shared_count: this.sharedCount(),
       share: share
-        ? { url: share.url, mode: share.mode, emails: share.emails, answer_mode: share.answer_mode, links: this.personLinks.get(share.relay_id) ?? [], stoppable: this.opts.secrets.get(secretName(share.relay_id)) !== null || this.signedIn() }
+        ? { url: share.url, mode: share.mode, emails: share.emails, answer_mode: share.answer_mode, links: this.linksOf(share.relay_id), stoppable: this.opts.secrets.get(secretName(share.relay_id)) !== null || this.signedIn() }
         : null,
       // The comments stay after Stop sharing: they were fetched, the owner and the agent read them.
       comments: caseId ? this.opts.store.relayComments(caseId).map(({ agent_seen: _seen, ...c }) => c) : [],
@@ -640,7 +670,7 @@ export class RelaySharing {
   // The page is down. Forget the key and every case that used the link (the first case and its follow-ups).
   private dropShare(relayId: string): void {
     this.opts.secrets.delete(secretName(relayId));
-    this.personLinks.delete(relayId);
+    this.forgetLinks(relayId);
     for (const id of this.opts.store.relayShareCases(relayId)) {
       this.opts.store.deleteRelayShare(id);
       this.errors.delete(id);
@@ -682,7 +712,7 @@ export class RelaySharing {
       for (const id of this.opts.store.relayShareCases(share.relay_id)) {
         this.opts.store.updateRelayShare(id, res.mode === "emails" || res.mode === "link" ? res.mode : mode, gotEmails, res.answer_mode === "personal_link" || res.answer_mode === "signed_in" ? res.answer_mode : answerMode);
       }
-      if (answerMode === "signed_in") this.personLinks.delete(share.relay_id);
+      if (answerMode === "signed_in") this.forgetLinks(share.relay_id);
       else this.keepLinks(share.relay_id, res.links);
       this.errors.delete(caseId);
       this.invites.set(caseId, inviteCounts(res.invites));
@@ -702,8 +732,36 @@ export class RelaySharing {
     });
     if (fresh.length === 0) return;
     const names = new Set(fresh.map((l) => l.name.toLowerCase()));
-    const kept = (this.personLinks.get(relayId) ?? []).filter((l) => !names.has(l.name.toLowerCase()));
-    this.personLinks.set(relayId, [...kept, ...fresh]);
+    const kept = this.linksOf(relayId).filter((l) => !names.has(l.name.toLowerCase()));
+    const all = [...kept, ...fresh];
+    this.personLinks.set(relayId, all);
+    try {
+      this.opts.secrets.set(linksSecretName(relayId), JSON.stringify(all));
+    } catch {
+      // No safe place for them: they stay in memory for this run and the owner makes them again after a restart.
+      this.log("waggle: could not save the personal links to the Keychain");
+    }
+  }
+
+  // The links of a share. Read from the Keychain once, then from memory.
+  private linksOf(relayId: string): { name: string; url: string }[] {
+    const cached = this.personLinks.get(relayId);
+    if (cached) return cached;
+    let links: { name: string; url: string }[] = [];
+    try {
+      const raw = this.opts.secrets.get(linksSecretName(relayId));
+      const parsed = raw ? z.array(z.object({ name: z.string(), url: z.string() })).safeParse(JSON.parse(raw)) : null;
+      if (parsed?.success) links = parsed.data;
+    } catch {
+      // An unreadable item counts as no links.
+    }
+    this.personLinks.set(relayId, links);
+    return links;
+  }
+
+  private forgetLinks(relayId: string): void {
+    this.personLinks.delete(relayId);
+    this.opts.secrets.delete(linksSecretName(relayId));
   }
 
   // A one-time link that opens the shared page with the owner signed in.
@@ -729,6 +787,7 @@ export class RelaySharing {
       const key = this.ownerToken(relayId);
       if (!key) {
         this.log(`waggle: no sharing key for a deleted case; its page cannot be stopped from this Mac (${relayId})`);
+        this.forgetLinks(relayId);
         this.opts.store.removePendingRelayStop(relayId);
         continue;
       }
@@ -738,6 +797,7 @@ export class RelaySharing {
         continue;
       }
       this.opts.secrets.delete(secretName(relayId));
+      this.forgetLinks(relayId);
       this.opts.store.removePendingRelayStop(relayId);
     }
   }
@@ -864,7 +924,7 @@ export class RelaySharing {
       // makes the reply and wakes the agent like an answer in the app. The others are only kept.
       const answers = (data.answers ?? []).flatMap((a) => {
         const r = RelayAnswer.safeParse(a);
-        return r.success ? [{ ...r.data, option: r.data.option ?? null, body: r.data.body ?? null, author_email: r.data.author_email ?? null }] : [];
+        return r.success ? [{ ...r.data, option: r.data.option ?? null, body: r.data.body ?? null, items: (r.data.items ?? []).map((i) => ({ item_id: i.item_id, option: i.option ?? null, body: i.body ?? null })), author_email: r.data.author_email ?? null }] : [];
       });
       const answered = this.opts.store.addRelayAnswers(caseId, answers, share.root_case_id === null);
       // The state of the resolved threads comes with every answer, so a resolve made on the page arrives too.

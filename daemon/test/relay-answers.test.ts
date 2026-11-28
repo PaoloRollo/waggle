@@ -82,7 +82,7 @@ function fakeInbox(dir: string) {
   return { path, connections };
 }
 
-async function setup(share: Record<string, unknown>) {
+async function setup(share: Record<string, unknown>, ask: Record<string, unknown> = question) {
   const home = tmpHome();
   homes.push(home);
   const cwd = join(home, "work");
@@ -116,14 +116,14 @@ async function setup(share: Record<string, unknown>) {
   await client.connect(transport);
   transports.push(transport);
   clients.push(client);
-  const asked = await client.callTool({ name: "waggle_ask", arguments: question });
+  const asked = await client.callTool({ name: "waggle_ask", arguments: ask });
   const caseId = textOf(asked).match(/case_id":"(c_[^"]+)"/)![1]!;
   const rpc = await rpcConnect(join(home, "knock.sock"));
   rpcs.push(rpc);
   await rpc.request("sharing.set_enabled", { enabled: true });
   const shared = await rpc.request("sharing.start", { case_id: caseId, ...share });
   expect(shared.error).toBeUndefined();
-  return { store, relay, inbox, client, rpc, caseId, shared, relayId: store.getRelayShare(caseId)!.relay_id };
+  return { store, bus, secrets, home, relay, inbox, client, rpc, caseId, shared, relayId: store.getRelayShare(caseId)!.relay_id };
 }
 
 function textOf(result: Awaited<ReturnType<Client["callTool"]>>): string {
@@ -217,5 +217,73 @@ describe("a guest answer from the shared page", () => {
     const { store, rpc, caseId } = await setup({ mode: "link" });
     await rpc.request("reply.submit", { case_id: caseId, idempotency_key: "app-1", choice: "a", intent: "decision", comments: [], captures: [] });
     expect(store.getCase(caseId)!.replies[0]!.answered_by).toBeUndefined();
+  });
+});
+
+const multi = {
+  kind: "question",
+  title: "Two decisions",
+  need: "Two decisions",
+  why: "I cannot decide",
+  items: [
+    { id: "layout", question: "Which layout?", options: [{ id: "a", label: "Compact", title: "Compact" }, { id: "b", label: "Detailed", title: "Detailed" }], recommendation: "a", recommendation_why: "It is the default" },
+    { id: "when", question: "When do we ship?", options: [{ id: "mon", label: "Ship on Monday", title: "Monday" }, { id: "fri", label: "Ship on Friday", title: "Friday" }] },
+  ],
+};
+
+describe("a shared case with several items", () => {
+  test("the relay gets each item, and one page answer fills item_answers like an answer in the app", async () => {
+    const { store, relay, relayId, rpc, caseId } = await setup(personal, multi);
+    const sent = relay.askOf(relayId) as { items?: { id: string; need: string; recommendation?: string; options?: { title: string }[] }[] } | undefined;
+    expect(sent?.items?.map((i) => i.id)).toEqual(["layout", "when"]);
+    expect(sent?.items?.[0]).toMatchObject({ need: "Which layout?", recommendation: "It is the default" });
+    expect(sent?.items?.[1]?.options?.map((o) => o.title)).toEqual(["Monday", "Friday"]);
+
+    const ada = relay.tokenOf(relayId, "Ada");
+    expect(relay.answer(relayId, { token: ada }, { items: [{ item_id: "layout", option: "Detailed" }, { item_id: "when", option: "Friday", body: "after QA" }] })).toBe(201);
+    await rpc.request("sharing.refresh", { case_id: caseId });
+
+    const reply = store.getCase(caseId)!.replies[0]!;
+    expect(reply.outcome).toBe("decide");
+    expect(reply.answered_by).toEqual({ name: "Ada", kind: "person" });
+    expect(reply.item_answers).toEqual([
+      { item_id: "layout", choice: "b" },
+      { item_id: "when", choice: "fri", note: "after QA" },
+    ]);
+    const state = (await rpc.request("sharing.get", { case_id: caseId })).result as { answers: { body: string | null; decided: boolean }[] };
+    expect(state.answers[0]!.decided).toBe(true);
+    expect(state.answers[0]!.body).toBe("Which layout?: Detailed; When do we ship?: Friday. after QA");
+  });
+
+  test("a single ask sends no items", async () => {
+    const { relay, relayId } = await setup(personal);
+    expect((relay.askOf(relayId) as { items?: unknown }).items).toBeUndefined();
+  });
+});
+
+describe("personal links in the Keychain", () => {
+  test("Copy link still works after a restart, and the links are not in knock.db", async () => {
+    const { store, bus, secrets, relay, home, rpc, caseId, shared, relayId } = await setup(personal);
+    const links = (shared.result as { share: { links: { name: string; url: string }[] } }).share.links;
+    expect(links).toHaveLength(2);
+    // The links sit in the (fake) Keychain, next to the owner key, and nowhere else.
+    expect(secrets.get(`relay-links.${relayId}`)).toContain(links[0]!.url);
+    for (const file of [join(home, "knock.db")]) {
+      expect(new TextDecoder("latin1").decode(await Bun.file(file).arrayBuffer())).not.toContain(links[0]!.url);
+    }
+    // A new daemon on the same database and the same Keychain.
+    const again = new RelaySharing({ store, bus, secrets, baseUrl: relay.baseUrl, pollMs: 3_600_000, log: () => {} });
+    stops.push(() => again.stop());
+    expect(again.state(caseId).share?.links).toEqual(links);
+    await rpc.request("sharing.refresh", { case_id: caseId });
+  });
+
+  test("Stop sharing removes the links from the Keychain", async () => {
+    const { secrets, rpc, caseId, relayId } = await setup(personal);
+    expect(secrets.get(`relay-links.${relayId}`)).not.toBeNull();
+    const res = await rpc.request("sharing.stop", { case_id: caseId });
+    expect(res.error).toBeUndefined();
+    expect(secrets.get(`relay-links.${relayId}`)).toBeNull();
+    expect(secrets.get(`relay-owner.${relayId}`)).toBeNull();
   });
 });

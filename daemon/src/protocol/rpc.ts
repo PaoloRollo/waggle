@@ -931,8 +931,8 @@ export const CaseShare = z.object({
   emails: z.array(z.string()),
   // WAG-420: who may answer on the page.
   answer_mode: SharingAnswerMode,
-  // The personal links made in this run of the daemon, one per name. They are never stored: the relay keeps only a
-  // hash. After a restart the list is empty and the owner makes the link again (the old one stops working).
+  // The personal links, one per name. The daemon keeps them in the Keychain (never in knock.db): the relay keeps only
+  // a hash. Stop sharing or delete removes them.
   links: z.array(PersonLink),
   // False when this Mac no longer has the owner key: the link cannot be stopped from here (WAG-391).
   stoppable: z.boolean(),
