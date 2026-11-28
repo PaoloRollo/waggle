@@ -919,6 +919,8 @@ export const Reply = z.object({
   format: ReplyFormat.optional(),
   // Where the reply came from (HAIL-144). Always set by the daemon; "mac" for a reply from the app.
   source: ReplySource,
+  // WAG-420: set when a person answered on the shared page. The reply source stays "mac".
+  answered_by: z.object({ name: z.string(), kind: z.enum(["member", "person"]), email: z.string().optional() }).optional(),
   state: ReplyStatus,
   reason: z.string().optional(),
   created_at: z.string(),

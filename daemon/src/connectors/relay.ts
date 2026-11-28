@@ -12,6 +12,7 @@ import type {
   Case,
   InviteCounts,
   SharedComment,
+  SharingAnswerMode,
   SharingMode,
   SharingNotifications,
   SharingState,
@@ -129,6 +130,17 @@ const RelayComment = z.object({
   resolved_at: z.number().nullable().optional(),
   resolved_by: z.string().nullable().optional(),
 });
+// WAG-420: one answer from the shared page. author_kind "member" is a signed-in account, "person" a personal link.
+const RelayAnswer = z.object({
+  id: z.string().min(1),
+  round_seq: z.number().int(),
+  option: z.string().nullable().optional(),
+  body: z.string().nullable().optional(),
+  author_kind: z.enum(["member", "person"]),
+  author_name: z.string(),
+  author_email: z.string().nullable().optional(),
+  created_at: z.number(),
+});
 const RelayResolved = z.object({ id: z.string(), resolved_at: z.number(), resolved_by: z.string().nullable().optional() });
 const RelayCaseInfo = z.object({ comments_closed: z.boolean().optional() });
 
@@ -200,6 +212,7 @@ function unavailableState(): SharingState {
     shared_count: 0,
     share: null,
     comments: [],
+    answers: [],
     error: null,
     skipped: [],
     invites: { sent: 0, failed: 0, limited: 0 },
@@ -228,6 +241,9 @@ export class RelaySharing {
   private retryAt = new Map<string, number>();
   // The request id and owner key of a share that has not finished. A retry sends the same two, so if the
   // first answer was lost the relay returns the same case (the key hash is part of the match). Memory only.
+  // The personal links the relay gave in this run, by relay id. The relay keeps only a hash, so they are never saved
+  // (not in knock.db, not in the Keychain). After a restart the owner makes the links again.
+  private personLinks = new Map<string, { name: string; url: string }[]>();
   private pendingShares = new Map<string, { requestId: string; key: string; sig: string }>();
   private errors = new Map<string, string>();
   // The invite counts of the last share or audience change for each case. In memory only: a restart forgets them.
@@ -319,10 +335,22 @@ export class RelaySharing {
       enabled: this.enabled(),
       shared_count: this.sharedCount(),
       share: share
-        ? { url: share.url, mode: share.mode, emails: share.emails, stoppable: this.opts.secrets.get(secretName(share.relay_id)) !== null || this.signedIn() }
+        ? { url: share.url, mode: share.mode, emails: share.emails, answer_mode: share.answer_mode, links: this.personLinks.get(share.relay_id) ?? [], stoppable: this.opts.secrets.get(secretName(share.relay_id)) !== null || this.signedIn() }
         : null,
       // The comments stay after Stop sharing: they were fetched, the owner and the agent read them.
       comments: caseId ? this.opts.store.relayComments(caseId).map(({ agent_seen: _seen, ...c }) => c) : [],
+      answers: caseId
+        ? this.opts.store.relayAnswers(caseId).map((a) => ({
+            id: a.id,
+            author_name: a.author_name,
+            author_kind: a.author_kind,
+            author_email: a.author_email,
+            option: a.option_title,
+            body: a.body,
+            created_at: new Date(a.created_ms).toISOString(),
+            decided: a.reply_id !== null,
+          }))
+        : [],
       error: caseId ? (this.errors.get(caseId) ?? null) : null,
       skipped: caseId ? this.opts.store.relaySkipped(caseId) : [],
       invites: (caseId ? this.invites.get(caseId) : undefined) ?? { sent: 0, failed: 0, limited: 0 },
@@ -533,7 +561,7 @@ export class RelaySharing {
 
   // --- the operator's actions ---
 
-  async share(caseId: string, mode: SharingMode, emails: string[] = []): Promise<SharingState> {
+  async share(caseId: string, mode: SharingMode, emails: string[] = [], answer: { answer_mode?: SharingAnswerMode; people?: string[] } = {}): Promise<SharingState> {
     this.requireOn();
     const device = this.deviceToken();
     if (!device) throw new RelayError(SIGN_IN_FIRST);
@@ -545,22 +573,24 @@ export class RelaySharing {
     if (mode === "emails" && list.length === 0) throw new RelayError("Add at least one email.");
     if (list.length > MAX_EMAILS) throw new RelayError(`${MAX_EMAILS} emails at most.`);
     for (const e of list) if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new RelayError(`${e} is not an email address.`);
+    const answerMode = answer.answer_mode ?? "signed_in";
+    const people = answerPeople(answerMode, mode, answer.people);
     if (this.busy.has(caseId)) return this.state(caseId);
     this.busy.add(caseId);
     try {
-      // A retry with other choices (mode, emails) is a new share, not the lost one.
-      const sig = `${mode}:${list.join(",")}`;
+      // A retry with other choices (mode, emails, who answers) is a new share, not the lost one.
+      const sig = `${mode}:${list.join(",")}:${answerMode}:${people.join(",")}`;
       const old = this.pendingShares.get(caseId);
       const attempt = old?.sig === sig ? old : { requestId: randomBytes(16).toString("hex"), key: randomBytes(32).toString("base64url"), sig };
       this.pendingShares.set(caseId, attempt);
       const { key, requestId } = attempt;
       const hash = createHash("sha256").update(key).digest("hex");
-      const made = await this.call<{ id: string; url: string; invites?: unknown }>("/api/cases", {
+      const made = await this.call<{ id: string; url: string; invites?: unknown; links?: unknown }>("/api/cases", {
         method: "POST",
         key: device,
         device: true,
         scope: caseId,
-        body: { title: plainLine(c.title, 160) || "Waggle case", mode, emails: mode === "emails" ? list : [], owner_key_hash: hash, request_id: requestId, ...askField(c) },
+        body: { title: plainLine(c.title, 160) || "Waggle case", mode, emails: mode === "emails" ? list : [], owner_key_hash: hash, request_id: requestId, ...(answerMode === "personal_link" ? { answer_mode: answerMode, people } : {}), ...askField(c) },
       });
       this.pendingShares.delete(caseId);
       try {
@@ -570,7 +600,8 @@ export class RelaySharing {
         await this.call(`/api/cases/${made.id}`, { method: "DELETE", key, scope: caseId }).catch(() => {});
         throw new RelayError("Waggle could not save the sharing key on this Mac.");
       }
-      store.saveRelayShare({ case_id: caseId, relay_id: made.id, url: made.url, mode, emails: mode === "emails" ? list : [], ask_sig: askSig(c) });
+      store.saveRelayShare({ case_id: caseId, relay_id: made.id, url: made.url, mode, emails: mode === "emails" ? list : [], ask_sig: askSig(c), answer_mode: answerMode });
+      this.keepLinks(made.id, made.links);
       this.errors.delete(caseId);
       this.retryAt.delete(caseId);
       this.invites.set(caseId, inviteCounts(made.invites));
@@ -609,6 +640,7 @@ export class RelaySharing {
   // The page is down. Forget the key and every case that used the link (the first case and its follow-ups).
   private dropShare(relayId: string): void {
     this.opts.secrets.delete(secretName(relayId));
+    this.personLinks.delete(relayId);
     for (const id of this.opts.store.relayShareCases(relayId)) {
       this.opts.store.deleteRelayShare(id);
       this.errors.delete(id);
@@ -624,7 +656,7 @@ export class RelaySharing {
     return device ? { token: device, device: true } : null;
   }
 
-  async update(caseId: string, mode: SharingMode, emails: string[] = []): Promise<SharingState> {
+  async update(caseId: string, mode: SharingMode, emails: string[] = [], answer: { answer_mode?: SharingAnswerMode; people?: string[] } = {}): Promise<SharingState> {
     this.requireOn();
     const share = this.opts.store.getRelayShare(caseId);
     if (!share) throw new RelayError("That case is not shared.");
@@ -635,18 +667,23 @@ export class RelaySharing {
     const auth = this.ownerToken(share.relay_id);
     if (!auth) throw new RelayError(KEY_MISSING);
     const sent = mode === "emails" ? list : [];
+    const answerMode = answer.answer_mode ?? share.answer_mode;
+    // Names are needed when the owner switches to personal links, or sends new names. Old links stay as they are.
+    const people = answerPeople(answerMode, mode, answer.people, answerMode === share.answer_mode);
     try {
-      const res = await this.call<{ mode?: string; emails?: string[]; invites?: unknown }>(`/api/cases/${share.relay_id}`, {
+      const res = await this.call<{ mode?: string; emails?: string[]; invites?: unknown; answer_mode?: string; links?: unknown }>(`/api/cases/${share.relay_id}`, {
         method: "PATCH",
         key: auth.token,
         device: auth.device,
         scope: caseId,
-        body: { mode, emails: sent },
+        body: { mode, emails: sent, ...(answer.answer_mode !== undefined ? { answer_mode: answerMode } : {}), ...(answerMode === "personal_link" && people.length > 0 ? { people } : {}) },
       });
       const gotEmails = Array.isArray(res.emails) ? res.emails.filter((e): e is string => typeof e === "string") : sent;
       for (const id of this.opts.store.relayShareCases(share.relay_id)) {
-        this.opts.store.updateRelayShare(id, res.mode === "emails" || res.mode === "link" ? res.mode : mode, gotEmails);
+        this.opts.store.updateRelayShare(id, res.mode === "emails" || res.mode === "link" ? res.mode : mode, gotEmails, res.answer_mode === "personal_link" || res.answer_mode === "signed_in" ? res.answer_mode : answerMode);
       }
+      if (answerMode === "signed_in") this.personLinks.delete(share.relay_id);
+      else this.keepLinks(share.relay_id, res.links);
       this.errors.delete(caseId);
       this.invites.set(caseId, inviteCounts(res.invites));
     } catch (err) {
@@ -654,6 +691,19 @@ export class RelaySharing {
       throw err;
     }
     return this.state(caseId);
+  }
+
+  // Keeps the links the relay just made. A name made again replaces the old link of that name.
+  private keepLinks(relayId: string, raw: unknown): void {
+    if (!Array.isArray(raw)) return;
+    const fresh = raw.flatMap((l) => {
+      const x = z.object({ name: z.string(), url: z.string() }).safeParse(l);
+      return x.success ? [x.data] : [];
+    });
+    if (fresh.length === 0) return;
+    const names = new Set(fresh.map((l) => l.name.toLowerCase()));
+    const kept = (this.personLinks.get(relayId) ?? []).filter((l) => !names.has(l.name.toLowerCase()));
+    this.personLinks.set(relayId, [...kept, ...fresh]);
   }
 
   // A one-time link that opens the shared page with the owner signed in.
@@ -801,7 +851,7 @@ export class RelaySharing {
     const key = this.ownerToken(share.relay_id);
     if (!key) return;
     try {
-      const data = await this.call<{ comments?: unknown[]; resolved?: unknown[]; case?: unknown }>(
+      const data = await this.call<{ comments?: unknown[]; resolved?: unknown[]; answers?: unknown[]; case?: unknown }>(
         `/api/cases/${share.relay_id}/comments?since=${share.since}&after=${encodeURIComponent(share.since_id)}`,
         { key: key.token, device: key.device, scope: caseId },
       );
@@ -810,6 +860,13 @@ export class RelaySharing {
         return r.success ? [r.data] : [];
       });
       const { added, team } = this.opts.store.addRelayComments(caseId, parsed.map(toInput), share.root_case_id === null);
+      // WAG-420: the answers of the page come in the same fetch (no new route). The first one while the case waits
+      // makes the reply and wakes the agent like an answer in the app. The others are only kept.
+      const answers = (data.answers ?? []).flatMap((a) => {
+        const r = RelayAnswer.safeParse(a);
+        return r.success ? [{ ...r.data, option: r.data.option ?? null, body: r.data.body ?? null, author_email: r.data.author_email ?? null }] : [];
+      });
+      const answered = this.opts.store.addRelayAnswers(caseId, answers, share.root_case_id === null);
       // The state of the resolved threads comes with every answer, so a resolve made on the page arrives too.
       const resolved = (data.resolved ?? []).flatMap((r) => {
         const x = RelayResolved.safeParse(r);
@@ -832,7 +889,7 @@ export class RelaySharing {
       }
       if (at !== share.since || id !== share.since_id) this.opts.store.setRelayCursor(caseId, at, id);
       this.errors.delete(caseId);
-      if (added > 0 || changed) this.opts.store.recordEvent("case.updated", { case_id: caseId });
+      if (added > 0 || changed || answered > 0) this.opts.store.recordEvent("case.updated", { case_id: caseId });
       if (team > 0) {
         this.touched.set(caseId, this.now());
         this.opts.store.recordEvent("comment.added", { case_id: caseId });
@@ -1175,6 +1232,15 @@ export class RelaySharing {
     this.retryAt.delete(o.scope);
     return (await res.json().catch(() => ({}))) as T;
   }
+}
+
+// The names that get a personal link. Only the "personal_link" answer mode, and only mode "link", takes names.
+function answerPeople(answerMode: SharingAnswerMode, mode: SharingMode, people: string[] | undefined, optional = false): string[] {
+  if (answerMode !== "personal_link") return [];
+  if (mode !== "link") throw new RelayError("Personal links need the link to be open to anyone who has it.");
+  const names = [...new Map((people ?? []).map((n) => n.trim()).filter((n) => n !== "").map((n) => [n.toLowerCase(), n])).values()];
+  if (names.length === 0 && !optional) throw new RelayError("Add the name of at least one person.");
+  return names;
 }
 
 function inviteCounts(v: unknown): InviteCounts {
