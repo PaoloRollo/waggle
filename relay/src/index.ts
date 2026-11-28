@@ -340,6 +340,8 @@ async function requireFreeGuestName(env: Env, c: CaseRow, name: string): Promise
   }
   const listed = await env.DB.prepare("SELECT 1 FROM case_emails WHERE case_id = ? AND email = ?").bind(c.id, n).first();
   if (listed) throw taken;
+  const linked = await env.DB.prepare("SELECT 1 FROM person_links WHERE case_id = ? AND lower(name) = ?").bind(c.id, n).first();
+  if (linked) throw taken;
 }
 
 // --- answers (WAG-420) ---
@@ -357,6 +359,8 @@ async function mayAnswer(env: Env, c: CaseRow, v: Viewer | null): Promise<boolea
   if (!v) return false;
   if (c.answer_mode === "personal_link") return v.kind === "guest" && v.personal === true;
   if (v.kind !== "member" || !v.signedIn || !v.email) return false;
+  // An open link case has no list of emails: any signed-in person who can open the case may answer.
+  if (c.mode === "link") return true;
   return !!(await env.DB.prepare("SELECT 1 FROM case_emails WHERE case_id = ? AND email = ?").bind(c.id, v.email).first());
 }
 

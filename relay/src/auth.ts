@@ -144,7 +144,8 @@ export async function viewer(env: Env, request: Request, c: CaseAccess): Promise
         name: row.name ?? row.email ?? "Someone",
         email: row.email,
         userId: null,
-        limitKey: `s:${row.token_hash.slice(0, 16)}`,
+        // A personal link person has one limit on this case, however often the link is opened.
+        limitKey: row.person === 1 ? `p:${c.id}:${(row.name ?? "").toLowerCase()}` : `s:${row.token_hash.slice(0, 16)}`,
         signedIn: false,
         personal: row.person === 1,
       };

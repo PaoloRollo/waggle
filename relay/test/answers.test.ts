@@ -120,6 +120,38 @@ describe("answers on the page", () => {
     expect((await answer(c.id, cookie, { option: "Waggle" })).status).toBe(409);
   });
 
+  it("F0: a link case in the default mode lets any signed-in person who opens it answer", async () => {
+    const c = await newCase({ mode: "link" });
+    expect(c.answer_mode).toBe("signed_in");
+    const cookie = await webSignIn(call, E, "viewer@example.com");
+    const state = (await (await call(`/api/cases/${c.id}/state`, { headers: { cookie } })).json()) as { viewer: { can_answer: boolean } };
+    expect(state.viewer.can_answer).toBe(true);
+    expect((await answer(c.id, cookie, { option: "Waggle" })).status).toBe(201);
+    // A guest who only typed a name still cannot answer.
+    const join = await call(`/api/cases/${c.id}/guest`, { method: "POST", headers: page(), body: JSON.stringify({ name: "Stranger" }) });
+    expect((await answer(c.id, cookieOf(join), { option: "Waggle" })).status).toBe(403);
+  });
+
+  it("F1: a typed name cannot be the name of a person with a personal link", async () => {
+    const c = await newCase({ answer_mode: "personal_link", people: ["Ashiv"] });
+    for (const name of ["Ashiv", "ashiv", "ASHIV"]) {
+      const res = await call(`/api/cases/${c.id}/guest`, { method: "POST", headers: page(), body: JSON.stringify({ name }) });
+      expect(res.status).toBe(400);
+    }
+    const ok = await call(`/api/cases/${c.id}/guest`, { method: "POST", headers: page(), body: JSON.stringify({ name: "Someone else" }) });
+    expect(ok.status).toBe(200);
+  });
+
+  it("F4: the answer limit of a personal link does not reset when the link is opened again", async () => {
+    const c = await newCase({ answer_mode: "personal_link", people: ["Ashiv"] });
+    const limit = 20;
+    let cookie = await openPersonalLink(c.links![0].url);
+    for (let i = 0; i < limit; i++) expect((await answer(c.id, cookie, { body: `reply ${i}` })).status).toBe(201);
+    expect((await answer(c.id, cookie, { body: "one more" })).status).toBe(429);
+    cookie = await openPersonalLink(c.links![0].url);
+    expect((await answer(c.id, cookie, { body: "again" })).status).toBe(429);
+  });
+
   it("refuses an answer from another origin", async () => {
     const c = await newCase({ answer_mode: "personal_link", people: ["Ashiv"] });
     const cookie = await openPersonalLink(c.links![0].url);
