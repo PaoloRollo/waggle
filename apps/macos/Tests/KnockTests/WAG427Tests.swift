@@ -45,14 +45,16 @@ struct WAG427Tests {
         #expect(!m.canShareList)
     }
 
-    @Test func existingOpenLinkSharesStayOpenAndCannotSwitch() async {
+    @Test func existingOpenLinkSharesStayOpenUntilTheOwnerSwitches() async {
         let share = CaseShare(url: "u", mode: .link, emails: [])
         let m = model(state: SharingState(enabled: true, sharedCount: 1, share: share, comments: [], error: nil))
         await m.load()
         #expect(m.isOpenLink)
         #expect(m.ruleLine == ShareSheetLogic.openLinkRuleLine)
+        // WAG-428: a switch on a live share waits for "Switch". The access stays until then.
         m.setAccess(SheetAccess.personal)
         #expect(m.access == .openLink)
+        #expect(m.pendingAccess == .personal)
     }
 
     @Test func aPersonalLinkShareIsNotOpen() async throws {

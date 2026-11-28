@@ -929,11 +929,14 @@ struct SharingUpdateParams: Encodable, Sendable {
     let people: [String]?
     var reviewers: [String]? = nil
     var decisionRule: DecisionRule? = nil
+    /// WAG-428: the names whose personal link is cancelled.
+    var removePeople: [String]? = nil
 
     private enum CodingKeys: String, CodingKey {
         case caseId = "case_id"
         case answerMode = "answer_mode"
         case decisionRule = "decision_rule"
+        case removePeople = "remove_people"
         case mode, emails, people, reviewers
     }
 }

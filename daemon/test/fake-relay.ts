@@ -392,7 +392,7 @@ export class FakeRelay {
       const mode = body?.mode ?? c.mode;
       if (mode !== "link" && mode !== "emails") return json({ error: 'mode is "link" or "emails"' }, 400);
       const emails = Array.isArray(body?.emails) ? (body.emails as unknown[]) : mode === "emails" ? c.emails : [];
-      if (mode === "emails" && emails.length === 0) return json({ error: "List at least one email" }, 400);
+      if (mode === "emails" && c.mode !== "emails" && emails.length === 0) return json({ error: "List at least one email" }, 400);
       if (emails.length > 50) return json({ error: "50 emails at most" }, 400);
       for (const e of emails) {
         if (typeof e !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return json({ error: `${String(e)} is not an email address` }, 400);
@@ -406,6 +406,11 @@ export class FakeRelay {
       if (Array.isArray(body?.reviewers)) c.reviewers = (body.reviewers as unknown[]).map((r) => String(r).toLowerCase());
       if (body?.decision_rule === "any" || body?.decision_rule === "all") c.rule = body.decision_rule;
       if (answerMode === "signed_in") c.people.clear();
+      // WAG-428: cancel one personal link: the token stops, as in the relay.
+      if (Array.isArray(body?.remove_people)) {
+        const gone = (body.remove_people as unknown[]).map((n) => String(n).toLowerCase());
+        for (const [t, n] of c.people) if (gone.includes(n.toLowerCase())) c.people.delete(t);
+      }
       const links = answerMode === "personal_link" && Array.isArray(body?.people) ? this.linksFor(c, (body.people as unknown[]).filter((n): n is string => typeof n === "string")) : undefined;
       return json({ id: c.id, mode: c.mode, answer_mode: c.answerMode, ...(links ? { links } : {}), emails: c.emails, invited: c.emails.length, invites: this.invites ?? { sent: c.emails.length, failed: 0, limited: 0 } });
     }

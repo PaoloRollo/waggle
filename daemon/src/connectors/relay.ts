@@ -708,7 +708,8 @@ export class RelaySharing {
     const share = this.opts.store.getRelayShare(caseId);
     if (!share) throw new RelayError("That case is not shared.");
     const list = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter((e) => e !== ""))];
-    if (mode === "emails" && list.length === 0) throw new RelayError("Add at least one email.");
+    // WAG-428: the owner may empty the list of a share already in emails mode. A switch to emails mode needs a person.
+    if (mode === "emails" && share.mode !== "emails" && list.length === 0) throw new RelayError("Add at least one email.");
     if (list.length > MAX_EMAILS) throw new RelayError(`${MAX_EMAILS} emails at most.`);
     for (const e of list) if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new RelayError(`${e} is not an email address.`);
     const auth = this.ownerToken(share.relay_id);
@@ -717,8 +718,12 @@ export class RelaySharing {
     const answerMode = answer.answer_mode ?? share.answer_mode;
     // Names are needed when the owner switches to personal links, or sends new names. Old links stay as they are.
     const people = answerPeople(answerMode, mode, answer.people, answerMode === share.answer_mode);
+    // WAG-428: the people whose personal link is cancelled. They leave the list of people, so they leave the reviewers too.
+    const removed = [...new Set((answer.remove_people ?? []).map((n) => n.trim().toLowerCase()).filter((n) => n !== ""))];
+    if (removed.length > 0 && answerMode !== "personal_link") throw new RelayError("Only a share with personal links has a link to cancel.");
+    if (people.some((n) => removed.includes(n.toLowerCase()))) throw new RelayError("A person cannot get a new link and lose it in one change.");
     // WAG-426: the reviewers stay on the list of people. Without new reviewers, the old ones that are still on the list stay.
-    const known = [...new Set([...people, ...this.linksOf(share.relay_id).map((l) => l.name)])];
+    const known = [...new Set([...people, ...this.linksOf(share.relay_id).map((l) => l.name)])].filter((n) => !removed.includes(n.toLowerCase()));
     const reviewers = reviewerList(answer.reviewers ?? share.reviewers, answerMode, mode, sent, known, answer.reviewers === undefined);
     const sendReviewers = answer.reviewers !== undefined || reviewers.length !== share.reviewers.length;
     try {
@@ -727,21 +732,40 @@ export class RelaySharing {
         key: auth.token,
         device: auth.device,
         scope: caseId,
-        body: { mode, emails: sent, ...(answer.answer_mode !== undefined ? { answer_mode: answerMode } : {}), ...(answerMode === "personal_link" && people.length > 0 ? { people } : {}), ...(sendReviewers ? { reviewers } : {}), ...(answer.decision_rule !== undefined ? { decision_rule: answer.decision_rule } : {}) },
+        body: { mode, emails: sent, ...(answer.answer_mode !== undefined ? { answer_mode: answerMode } : {}), ...(answerMode === "personal_link" && people.length > 0 ? { people } : {}), ...(removed.length > 0 ? { remove_people: removed } : {}), ...(sendReviewers ? { reviewers } : {}), ...(answer.decision_rule !== undefined ? { decision_rule: answer.decision_rule } : {}) },
       });
       const gotEmails = Array.isArray(res.emails) ? res.emails.filter((e): e is string => typeof e === "string") : sent;
       for (const id of this.opts.store.relayShareCases(share.relay_id)) {
         this.opts.store.updateRelayShare(id, res.mode === "emails" || res.mode === "link" ? res.mode : mode, gotEmails, res.answer_mode === "personal_link" || res.answer_mode === "signed_in" ? res.answer_mode : answerMode, { reviewers, ...(answer.decision_rule !== undefined ? { decision_rule: answer.decision_rule } : {}) });
       }
       if (answerMode === "signed_in") this.forgetLinks(share.relay_id);
-      else this.keepLinks(share.relay_id, res.links);
+      else {
+        this.dropLinks(share.relay_id, removed);
+        this.keepLinks(share.relay_id, res.links);
+      }
       this.errors.delete(caseId);
       this.invites.set(caseId, inviteCounts(res.invites));
     } catch (err) {
       this.errors.set(caseId, (err as Error).message);
       throw err;
     }
+    // WAG-428: a change of access can meet the rule (the last waiting reviewer left). The relay says so in its verdict, so
+    // ask for it now: the deciding pick makes the reply and wakes the agent once. Picks already made are never touched.
+    if (share.reviewers.length > 0 || answer.reviewers !== undefined) await this.fetchComments(caseId, { background: false });
     return this.state(caseId);
+  }
+
+  // Forgets the links of the people who were removed, in memory and in the Keychain.
+  private dropLinks(relayId: string, names: string[]): void {
+    if (names.length === 0) return;
+    const left = this.linksOf(relayId).filter((l) => !names.includes(l.name.toLowerCase()));
+    this.personLinks.set(relayId, left);
+    try {
+      if (left.length === 0) this.opts.secrets.delete(linksSecretName(relayId));
+      else this.opts.secrets.set(linksSecretName(relayId), JSON.stringify(left));
+    } catch {
+      this.log("waggle: could not save the personal links to the Keychain");
+    }
   }
 
   // Keeps the links the relay just made. A name made again replaces the old link of that name.
@@ -1323,6 +1347,8 @@ export class RelaySharing {
 interface AnswerChoices {
   answer_mode?: SharingAnswerMode;
   people?: string[];
+  // WAG-428: the names whose personal link is cancelled.
+  remove_people?: string[];
   reviewers?: string[];
   decision_rule?: "all" | "any";
 }

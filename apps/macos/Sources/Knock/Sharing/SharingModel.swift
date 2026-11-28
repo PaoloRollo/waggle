@@ -192,6 +192,22 @@ enum ShareSheetLogic {
     // MARK: WAG-427: Anyone with the link
 
     static let openLinkTitle = "Anyone with the link"
+    /// WAG-428: the owner may remove the last person. The share stays live and nobody can answer.
+    static let nobodyLine = "Nobody can answer until you add a person."
+
+    /// WAG-428: what a switch does, in one line before it happens.
+    static func switchLine(from: SheetAccess, to: SheetAccess) -> String {
+        switch (from, to) {
+        case (.personal, .invited): return "Old personal links stop working. People sign in with their email. Reviewer roles reset."
+        case (.personal, .openLink): return "Old personal links stop working. Anyone who signs in can answer. Reviewer roles reset."
+        case (.invited, .personal): return "Each name gets a new personal link. Reviewer roles reset."
+        case (.openLink, .personal): return "Each name gets a new personal link. Reviewer roles reset."
+        case (.invited, .openLink): return "The list of people is dropped. Anyone who signs in can answer. Reviewer roles reset."
+        case (.openLink, .invited): return "Only the emails you add can answer. Reviewer roles reset."
+        default: return ""
+        }
+    }
+
     static let openLinkNote = "Anyone who opens the link can sign in and answer."
     /// No list of people in this mode, so nobody is marked "Must review". Answers still need sign-in (relay mayAnswer).
     static let openLinkRuleLine = "Anyone who signs in can pick. The first pick decides."
@@ -202,6 +218,16 @@ enum SheetAccess: Sendable {
     case invited
     case personal
     case openLink
+}
+
+/// WAG-428: one change of a live share that the daemon takes: the access, or the removal of a person.
+struct AccessChange: Equatable, Sendable {
+    var mode: SharingMode
+    var emails: [String]?
+    var answerMode: SharingAnswerMode?
+    var people: [String]?
+    var reviewers: [String]?
+    var removePeople: [String]?
 }
 
 /// WAG-426: what a person in the sheet may do. "Must review" makes their pick needed to decide.
@@ -260,6 +286,8 @@ final class SharingModel: ObservableObject {
     private let refreshCall: () async throws -> SharingState
     private let updateCall: (SharingMode, [String]?) async throws -> SharingState
     private var updateWhoCall: (SharingMode, [String]?, [String]?, [String]?, DecisionRule?) async throws -> SharingState = { _, _, _, _, _ in .off }
+    /// WAG-428: a change of access on a live share, and the removal of a person.
+    private var updateAccessCall: (AccessChange) async throws -> SharingState = { _ in .off }
     private let openPageCall: () async throws -> String
     private let replyCall: (String, String) async throws -> SharingState
     private let resolveCall: (String, Bool) async throws -> SharingState
@@ -281,6 +309,10 @@ final class SharingModel: ObservableObject {
         updateCall = { mode, emails in try await client.sharingUpdate(caseId: caseId, mode: mode, emails: emails) }
         updateWhoCall = { mode, emails, people, reviewers, rule in
             try await client.sharingUpdate(caseId: caseId, mode: mode, emails: emails, people: people, reviewers: reviewers, decisionRule: rule)
+        }
+        updateAccessCall = { c in
+            try await client.sharingUpdate(
+                caseId: caseId, mode: c.mode, emails: c.emails, answerMode: c.answerMode, people: c.people, reviewers: c.reviewers, removePeople: c.removePeople)
         }
         openPageCall = { try await client.sharingOpenPage(caseId: caseId) }
         replyCall = { parent, body in try await client.sharingReply(caseId: caseId, parentId: parent, body: body) }
@@ -305,9 +337,11 @@ final class SharingModel: ObservableObject {
         closeComments: @escaping (Bool) async throws -> SharingState = { _ in .off },
         comment: @escaping (String) async throws -> SharingState = { _ in .off },
         markLateGiven: @escaping () async throws -> SharingState = { .off },
-        updateWho: @escaping (SharingMode, [String]?, [String]?, [String]?, DecisionRule?) async throws -> SharingState = { _, _, _, _, _ in .off }
+        updateWho: @escaping (SharingMode, [String]?, [String]?, [String]?, DecisionRule?) async throws -> SharingState = { _, _, _, _, _ in .off },
+        updateAccess: @escaping (AccessChange) async throws -> SharingState = { _ in .off }
     ) {
         updateWhoCall = updateWho
+        updateAccessCall = updateAccess
         markLateGivenCall = markLateGiven
         commentCall = comment
         replyCall = reply
@@ -415,14 +449,29 @@ final class SharingModel: ObservableObject {
 
     func removePerson(_ key: String) async {
         if isShared {
-            await applyWho(people: people.filter { $0.key != key })
+            guard let share = state.share else { return }
+            if share.answerMode == .personalLink {
+                // The relay cancels this one link. The case keeps its page link, the other links and the picks made.
+                let rest = reviewerKeys.filter { $0.lowercased() != key.lowercased() }.map { $0.lowercased() }
+                await run { [self] in
+                    try await updateAccessCall(AccessChange(mode: .link, emails: [], answerMode: nil, people: nil, reviewers: rest, removePeople: [key]))
+                }
+            } else {
+                await applyWho(people: people.filter { $0.key != key })
+            }
         } else {
             draftPeople.removeAll { $0.key == key }
         }
     }
 
-    /// Personal links cannot be taken back after sharing, so a person of a personal-link share has no "Remove" there.
-    var canRemovePeople: Bool { !(isShared && isPersonal) }
+    /// WAG-428: the one line of an emptied share. Nil for an open link, which has no list, and for a draft.
+    var nobodyLine: String? {
+        guard state.share != nil, !isOpenLink, people.isEmpty else { return nil }
+        return ShareSheetLogic.nobodyLine
+    }
+
+    /// WAG-428: every person row keeps "Remove", in every access mode.
+    var canRemovePeople: Bool { true }
 
     func setRule(_ rule: DecisionRule) async {
         if isShared {
@@ -437,9 +486,14 @@ final class SharingModel: ObservableObject {
         setAccess(mode == .personalLink ? SheetAccess.personal : .invited)
     }
 
-    /// WAG-427: the same row with its third choice. Access changes only before sharing.
+    /// WAG-427: the same row with its third choice. Before sharing it sets the draft. WAG-428: on a live share it opens
+    /// the switch (one line that says what happens, then "Switch").
     func setAccess(_ access: SheetAccess) {
-        guard !isShared, self.access != access else { return }
+        if isShared {
+            beginSwitch(to: access)
+            return
+        }
+        guard self.access != access else { return }
         answerMode = access == .personal ? .personalLink : .signedIn
         mode = access == .invited ? .emails : .link
         draftOpenLink = access == .openLink
@@ -447,6 +501,72 @@ final class SharingModel: ObservableObject {
         draftRule = .all
         newRole = .answer
         inviteProblem = nil
+    }
+
+    // MARK: WAG-428: change the access of a live share
+
+    /// The access the owner is about to switch to, until "Switch" or "Cancel".
+    @Published private(set) var pendingAccess: SheetAccess?
+    /// The names (Personal links) or emails (Only people invited) the switch needs.
+    @Published var switchText = ""
+
+    func beginSwitch(to target: SheetAccess) {
+        guard let share = state.share, target != access else {
+            cancelSwitch()
+            return
+        }
+        problem = nil
+        pendingAccess = target
+        // A new personal link needs a name: start from the people of the list.
+        switchText = target == .personal && !isPersonal ? share.emails.map { ShareSheetLogic.displayName($0) }.joined(separator: ", ") : ""
+    }
+
+    func cancelSwitch() {
+        pendingAccess = nil
+        switchText = ""
+        problem = nil
+    }
+
+    /// One line that says what the switch does. Nil when no switch is open.
+    var switchLine: String? {
+        guard let target = pendingAccess else { return nil }
+        return ShareSheetLogic.switchLine(from: access, to: target)
+    }
+
+    /// The field the switch needs: names for Personal links, emails for Only people invited. Nil for the open link.
+    var switchFieldPlaceholder: String? {
+        switch pendingAccess {
+        case .personal: return "Names, separated by commas"
+        case .invited: return "Emails, separated by commas"
+        default: return nil
+        }
+    }
+
+    var canConfirmSwitch: Bool {
+        guard let target = pendingAccess, !isBusy else { return false }
+        switch target {
+        case .openLink: return true
+        case .personal: return !ShareSheetLogic.parsePeople(switchText).isEmpty
+        case .invited:
+            let emails = ShareSheetLogic.parseEmails(switchText)
+            return !emails.isEmpty && ShareSheetLogic.firstBadEmail(switchText) == nil
+        }
+    }
+
+    /// Makes the switch. The case keeps its one page link. The daemon makes or cancels the personal links in the Keychain.
+    func confirmSwitch() async {
+        guard let target = pendingAccess, canConfirmSwitch else { return }
+        let change: AccessChange
+        switch target {
+        case .personal:
+            change = AccessChange(mode: .link, emails: [], answerMode: .personalLink, people: ShareSheetLogic.parsePeople(switchText), reviewers: [], removePeople: nil)
+        case .invited:
+            change = AccessChange(mode: .emails, emails: ShareSheetLogic.parseEmails(switchText), answerMode: .signedIn, people: nil, reviewers: [], removePeople: nil)
+        case .openLink:
+            change = AccessChange(mode: .link, emails: [], answerMode: .signedIn, people: nil, reviewers: [], removePeople: nil)
+        }
+        await run { [self] in try await updateAccessCall(change) }
+        if problem == nil { cancelSwitch() }
     }
 
     /// One edit of a shared case: the list, the roles, the rule. The daemon sends it to the relay.
