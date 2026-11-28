@@ -221,7 +221,7 @@ function ago(t){var s=Math.round((Date.now()-t)/1000);if(s<60)return"now";if(s<3
 function fail(e){if(e.status===401)signIn();else if(e.status===403)notListed(e.message);else if(e.status===410)gone(e.message);else app.replaceChildren(el("div",{class:"gate"},[el("h2",{text:"Something went wrong"}),el("p",{text:e.message})]))}
 function load(){api("/state").then(take).catch(fail)}
 // The people and the rounds decide what the page shows. The tickets in the round links change on every answer, so they stay out.
-function signature(s){return JSON.stringify([s.title,s.mode,s.ask,s.status,s.decided,s.comments_closed,s.viewer,s.comments,s.answers,s.rounds.map(function(r){return[r.seq,r.label,r.variant,r.ask,r.entry]})])}
+function signature(s){return JSON.stringify([s.title,s.mode,s.ask,s.status,s.decided,s.comments_closed,s.viewer,s.comments,s.answers,s.review,s.rounds.map(function(r){return[r.seq,r.label,r.variant,r.ask,r.entry]})])}
 function take(s){
   var next=signature(s),changed=next!==sig;
   sig=next;S=s;
@@ -614,6 +614,8 @@ function side(){
   }
   head.push(el("span",{style:"flex:1"}));head.push(ctl);
   var kidsOfSide=[el("div",{class:"sidehead"},head)];
+  var rl=reviewLine();
+  if(rl)kidsOfSide.unshift(rl);
   if(canAnswer())kidsOfSide.unshift(answerPanel());
   kidsOfSide.push(composer());
   if(paused)kidsOfSide.push(el("div",{class:"note",text:"Paused. Reload for new comments."}));
@@ -628,6 +630,13 @@ function canAnswer(){
   return !!(S&&S.viewer&&S.viewer.can_answer&&S.status!=="decided"&&a&&isLatest());
 }
 var pickedItems={},itemDrafts={};
+// WAG-426: with reviewers, the page says who the case waits for. No em-dashes in copy.
+function reviewLine(){
+  var r=S&&S.review;if(!r||S.status==="decided")return null;
+  var waiting=r.reviewers.filter(function(x){return !x.picked}).map(function(x){return x.name});
+  var t=r.state==="disagree"?"The reviewers disagree. The owner decides.":waiting.length?(r.rule==="any"&&r.reviewers.length>1?"Waits for one of "+waiting.join(", ")+" to pick.":"Waits for "+waiting.join(" and ")+" to pick."):"All reviewers picked.";
+  return el("div",{class:"note",role:"status",text:t});
+}
 function answerPanel(){
   var a=S.ask||current.ask,who=S.viewer.name;
   var multi=!!(a.items&&a.items.length>1);
@@ -678,7 +687,7 @@ function answerPanel(){
       if(picked)b.option=picked;if(t.value.trim())b.body=t.value.trim();
       shown=picked||"your reply";
     }
-    api("/answers",{method:"POST",body:JSON.stringify(b)}).then(function(){sentNote="Sent: "+shown+". The first answer decides.";picked=null;aDraft="";pickedItems={};itemDrafts={};load();refreshSide()}).catch(function(e){err.textContent=e.status===409?"This case already has a decision.":e.message;send.disabled=false;if(e.status===409)load()});
+    api("/answers",{method:"POST",body:JSON.stringify(b)}).then(function(){sentNote="Sent: "+shown+"."+(S.review?" Your pick is kept.":" The first answer decides.");picked=null;aDraft="";pickedItems={};itemDrafts={};load();refreshSide()}).catch(function(e){err.textContent=e.status===409?"This case already has a decision.":e.message;send.disabled=false;if(e.status===409)load()});
   }
   send.addEventListener("click",post);
   ready();
