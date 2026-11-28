@@ -156,6 +156,7 @@ textarea:focus,input:focus{border-color:var(--honey)}
 .err{color:var(--red);font-size:12.5px;min-height:1em}
 .ask{flex:none;max-height:42vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
 .item{display:flex;flex-direction:column;gap:4px;margin-top:6px}.item p{margin:0}
+@media (min-width:801px){.item.dup{display:none}}
 .ask .k{font-size:10.5px;font-weight:600;line-height:1.2;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
 .rec{background:var(--side);border-radius:8px;padding:12px 16px;display:flex;flex-direction:column;gap:4px}
 .rec b{font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
@@ -289,7 +290,7 @@ function roundName(r){return r.label&&r.label!=="Round "+r.seq?r.label:""}
 function roundTitle(r){var n=roundName(r);return "Round "+r.seq+(n?" · "+n:"")+(r.variant&&r.variant!=="main"?" ("+r.variant+")":"")}
 
 function draw(){
-  document.getElementById("mode").textContent=S.mode==="emails"?"Only listed emails":"Anyone with the link";
+  document.getElementById("mode").textContent=S.mode==="emails"?"Only listed emails":S.answer_mode==="personal_link"?"Personal links":"Anyone with the link";
   var you=document.getElementById("you");
   if(S.viewer){you.hidden=false;you.textContent=S.viewer.name+(S.viewer.kind==="guest"?" · guest":S.viewer.kind==="owner"?" · owner":"")}else you.hidden=true;
   document.getElementById("out").hidden=!(S.viewer&&S.viewer.signed_in);
@@ -327,13 +328,21 @@ function fillSlots(){
 }
 
 // --- the ask: one bar, and the full ask when the person opens it ---
+function recOf(opts){for(var i=0;i<(opts||[]).length;i++)if(opts[i].recommended)return opts[i];return null}
+// "I recommend <option>: <reason>." The reason is the recommendation text. Without an option title the reason stands alone.
+function recLine(title,reason){
+  var r=(reason||"").trim();
+  while(r&&(r.charAt(r.length-1)==="."||r.charAt(r.length-1)===" "))r=r.slice(0,-1);
+  return "I recommend "+(title?title+(r?": "+r:""):r)+".";
+}
+function itemRec(it){var o=recOf(it.options);return o||it.recommendation?el("p",{class:"hint",text:recLine(o?o.title:"",it.recommendation)}):null}
 function askOpen(){var v=sget("waggle-ask:");return v===null?canAnswer():v==="1"}
 function askSection(){
   var last=isLatest(), a=last?(S.ask||current.ask):current.ask, d=last&&S.status==="decided"?S.decided:null;
   if(!a&&!d)return null;
   var open=askOpen(), opts=a&&a.options||[], rec=null;
   for(var i=0;i<opts.length;i++)if(opts[i].recommended){rec=opts[i];break}
-  var recText=rec?rec.title:a&&a.recommendation||"";
+  var recText=rec||(a&&a.recommendation)?recLine(rec?rec.title:"",a&&a.recommendation):"";
   var chosen=d?(d.options||[]).join(", "):"";
   var bar=el("div",{class:"askbar"+(d?" done":"")});
   var ic=el("span",{});ic.innerHTML=icon(d?"done":"ask");ic.style.display="inline-flex";
@@ -341,7 +350,7 @@ function askSection(){
   bar.appendChild(el("span",{class:"q",title:a?a.need:"",text:d?"Decided: "+(chosen||"Answered"):firstLine(a.need)}));
   if(!d&&a&&a.items&&a.items.length)bar.appendChild(el("span",{class:"pill",text:a.items.length+" items"}));
   else if(!d&&opts.length)bar.appendChild(el("span",{class:"pill",text:opts.length+(opts.length===1?" option":" options")}));
-  if(!d&&recText)bar.appendChild(el("span",{class:"rec1",text:"I recommend "+recText}));
+  if(!d&&recText)bar.appendChild(el("span",{class:"rec1",text:recText}));
   var show=el("button",{class:"primary",type:"button","aria-expanded":String(open),text:open?"Hide":"Show",onclick:function(){sset("waggle-ask:",open?"0":"1");fillSlots()}});
   bar.appendChild(show);
   return el("div",{class:"askwrap"},open?[bar,askBlock(a,d)]:[bar]);
@@ -364,9 +373,11 @@ function askBlock(a,d){
     if(a.why)cols.push(el("div",{},[el("div",{class:"k",text:"Why I can’t decide"}),el("p",{text:a.why})]));
     parts.push(el("div",{class:"nw"},cols));
     if(a.items&&a.items.length){
+      // On a computer the answer panel shows each item, so the ask area keeps only the overall need.
+      var dup=canAnswer()?" dup":"";
       a.items.forEach(function(it,n){
         var io=it.options||[];
-        parts.push(el("div",{class:"item"},[el("div",{class:"k",text:"Item "+(n+1)+" of "+a.items.length}),el("b",{text:it.need}),it.why?el("p",{text:it.why}):null,it.recommendation?el("p",{class:"hint",text:"I recommend "+it.recommendation}):null]));
+        parts.push(el("div",{class:"item"+dup},[el("div",{class:"k",text:"Item "+(n+1)+" of "+a.items.length}),el("b",{text:it.need}),it.why?el("p",{text:it.why}):null,itemRec(it)]));
         if(io.length&&!canAnswer())parts.push(el("div",{class:"opts"},io.map(function(o){
           return el("div",{class:"opt"+(o.recommended?" rc":"")},[el("b",{text:o.title+(o.recommended?" · recommended":"")}),el("p",{text:o.label})])})));
       });
@@ -647,7 +658,7 @@ function answerPanel(){
   if(multi){
     a.items.forEach(function(it,n){
       var io=it.options||[];
-      kids.push(el("div",{class:"item"},[el("div",{class:"k",text:"Item "+(n+1)+" of "+a.items.length}),el("b",{text:it.need}),it.why?el("p",{text:it.why}):null,it.recommendation?el("p",{class:"hint",text:"I recommend "+it.recommendation}):null]));
+      kids.push(el("div",{class:"item"},[el("div",{class:"k",text:"Item "+(n+1)+" of "+a.items.length}),el("b",{text:it.need}),it.why?el("p",{text:it.why}):null,itemRec(it)]));
       if(io.length)kids.push(optionButtons(io,function(){return pickedItems[it.id]||null},function(v){if(v)pickedItems[it.id]=v;else delete pickedItems[it.id]},"Options for item "+(n+1)));
       kids.push(area(io.length?"Or write a reply":"Write your reply",function(){return itemDrafts[it.id]||""},function(v){itemDrafts[it.id]=v}));
     });
