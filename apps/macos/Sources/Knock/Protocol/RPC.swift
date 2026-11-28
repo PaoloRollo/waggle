@@ -769,9 +769,11 @@ struct ShareReview: Codable, Equatable, Sendable {
         let option: String?
         let body: String?
         let pickedAt: String?
+        /// The full key of the person (the email, or the link name), lower case. An older daemon sends none.
+        var key: String? = nil
 
         private enum CodingKeys: String, CodingKey {
-            case name, option, body
+            case name, option, body, key
             case pickedAt = "picked_at"
         }
     }

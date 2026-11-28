@@ -145,7 +145,7 @@ export class FakeRelay {
       if (given.every((p) => p.option === given[0]!.option)) [state, deciding] = ["met", String(given[given.length - 1]!.id)];
       else state = "disagree";
     }
-    return { rule: c.rule, state, reviewers: c.reviewers.map((k, i) => ({ key: k, name: [...c.people.values()].find((n) => n.toLowerCase() === k) ?? k.split("@")[0], pick: picks[i] ? { answer_id: picks[i]!.id, option: picks[i]!.option, created_at: picks[i]!.created_at } : null })), deciding_answer_id: deciding };
+    return { rule: c.rule, state, reviewers: c.reviewers.map((k, i) => ({ key: k, name: [...c.people.values()].find((n) => n.toLowerCase() === k) ?? k.split("@")[0], pick: picks[i] ? { answer_id: picks[i]!.id, option: picks[i]!.option, body: picks[i]!.body, created_at: picks[i]!.created_at } : null })), deciding_answer_id: deciding };
   }
 
   // The newest ask the daemon sent for a case: the last round's, else the case's.

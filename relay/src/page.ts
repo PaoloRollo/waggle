@@ -633,6 +633,11 @@ var pickedItems={},itemDrafts={};
 // WAG-426: with reviewers, the page says who the case waits for. No em-dashes in copy.
 function reviewLine(){
   var r=S&&S.review;if(!r||S.status==="decided")return null;
+  // A person who is not a reviewer learns that only the reviewers decide, before and after they pick.
+  if(!r.viewer_decides&&S.viewer&&S.viewer.kind!=="owner"&&S.viewer.can_answer){
+    var all=r.reviewers.map(function(x){return x.name}),who=all.length>1?all.slice(0,-1).join(", ")+" and "+all[all.length-1]:all[0];
+    return el("div",{class:"note",role:"status",text:who+(all.length>1?" decide":" decides")+" this one. Your pick is kept as a comment for them."});
+  }
   var waiting=r.reviewers.filter(function(x){return !x.picked}).map(function(x){return x.name});
   var t=r.state==="disagree"?"The reviewers disagree. The owner decides.":waiting.length?(r.rule==="any"&&r.reviewers.length>1?"Waits for one of "+waiting.join(", ")+" to pick.":"Waits for "+waiting.join(" and ")+" to pick."):"All reviewers picked.";
   return el("div",{class:"note",role:"status",text:t});
@@ -687,7 +692,7 @@ function answerPanel(){
       if(picked)b.option=picked;if(t.value.trim())b.body=t.value.trim();
       shown=picked||"your reply";
     }
-    api("/answers",{method:"POST",body:JSON.stringify(b)}).then(function(){sentNote="Sent: "+shown+"."+(S.review?" Your pick is kept.":" The first answer decides.");picked=null;aDraft="";pickedItems={};itemDrafts={};load();refreshSide()}).catch(function(e){err.textContent=e.status===409?"This case already has a decision.":e.message;send.disabled=false;if(e.status===409)load()});
+    api("/answers",{method:"POST",body:JSON.stringify(b)}).then(function(){sentNote="Sent: "+shown+"."+(S.review?(S.review.viewer_decides?" Your pick is kept.":" Only the reviewers decide. Your pick is kept as a comment for them."):" The first answer decides.");picked=null;aDraft="";pickedItems={};itemDrafts={};load();refreshSide()}).catch(function(e){err.textContent=e.status===409?"This case already has a decision.":e.message;send.disabled=false;if(e.status===409)load()});
   }
   send.addEventListener("click",post);
   ready();

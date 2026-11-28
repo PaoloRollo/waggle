@@ -186,6 +186,7 @@ enum ShareSheetLogic {
     }
 
     /// The line when the reviewers picked different things.
+    static let disagreeTitle = "Reviewers disagree"
     static let disagreeLine = "Reviewers disagree. Their picks are above. Decide in the case."
 }
 
@@ -336,10 +337,22 @@ final class SharingModel: ObservableObject {
     /// "Reviewers disagree": the case waits for the owner.
     var reviewersDisagree: Bool { isShared && state.review.state == .disagree }
 
-    /// The pick of a person, matched on the name the relay uses.
+    /// One line for each reviewer when they disagree: the name, and what they picked with the time. Empty otherwise.
+    func disagreeRows(now: Date = Date()) -> [(name: String, text: String)] {
+        guard reviewersDisagree else { return [] }
+        return state.review.reviewers.map { r in
+            (ShareSheetLogic.displayName(r.key ?? r.name), ShareSheetLogic.statusLine(role: .review, pick: r, now: now).text)
+        }
+    }
+
+    /// The pick of a person, matched on the full key (the email or the link name). Two emails with the same start stay apart.
+    /// An older daemon sends no key: then the name the relay uses decides.
     func pick(for person: SheetPerson) -> ShareReview.Pick? {
+        let key = person.key.lowercased()
         let name = ShareSheetLogic.relayName(person.key)
-        return state.review.reviewers.first { $0.name.lowercased() == name && $0.pickedAt != nil }
+        return state.review.reviewers.first { r in
+            r.pickedAt != nil && (r.key.map { $0.lowercased() == key } ?? (r.name.lowercased() == name))
+        }
     }
 
     /// Adds what was typed in the invite field with the chosen role. Emails for people invited, names for personal links.

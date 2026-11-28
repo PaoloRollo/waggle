@@ -3165,6 +3165,15 @@ export class Store {
         const text = [option === undefined && a.option ? a.option : "", a.body ?? ""].filter((t) => t.trim() !== "").join(": ");
         content = { ...(option !== undefined ? { choice: option.id } : {}), ...(text !== "" ? { message: text } : {}) };
       }
+      // WAG-426 (review fix): with several reviewers who agree, the agent reads every counted reviewer: name, pick and note.
+      if (gated && review.state === "met") {
+        const counted = review.reviewers.flatMap((r) => (r.pick ? [r.pick.answer_id] : []));
+        if (counted.length > 1) {
+          const rows = counted.flatMap((id) => (this.db.query(`SELECT author_name, option_title, body FROM relay_answers WHERE id = ?`).get(id) as { author_name: string; option_title: string | null; body: string | null } | null) ?? []);
+          const lines = rows.map((r) => `${r.author_name}: ${[r.option_title ?? "", r.body ?? ""].filter((t) => t.trim() !== "").join(". ") || "(no reply)"}`);
+          content = { ...content, message: `Every reviewer agreed. ${lines.join("; ")}` };
+        }
+      }
       try {
         const reply = this.submitReply(caseId, {
           idempotency_key: `relay-answer:${caseId}:${a.id}`,

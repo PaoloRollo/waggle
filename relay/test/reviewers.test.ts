@@ -114,6 +114,20 @@ describe("who decides, and the rule", () => {
     expect(s.viewer.can_answer).toBe(false);
   });
 
+  it("the page tells a person who is not a reviewer that only the reviewers decide", async () => {
+    const c = await newCase({ reviewers: ["Ashiv", "Marcel"], decision_rule: "all" });
+    const read = async (who: string) => (await (await call(`/api/cases/${c.id}/state`, { headers: { cookie: c.cookies[who] } })).json()) as { viewer: { can_answer: boolean }; review: { viewer_decides: boolean; reviewers: { name: string; picked: boolean }[] } };
+    const andrea = await read("Andrea");
+    expect(andrea.viewer.can_answer).toBe(true);
+    expect(andrea.review.viewer_decides).toBe(false);
+    expect(andrea.review.reviewers.map((r) => r.name)).toEqual(["Ashiv", "Marcel"]);
+    expect((await read("Ashiv")).review.viewer_decides).toBe(true);
+    // The page says it in plain words, with no em-dash.
+    const html = await (await call(`/d/${c.id}`, { headers: { cookie: c.cookies.Andrea } })).text();
+    expect(html).toContain("this one. Your pick is kept as a comment for them.");
+    expect(html).not.toContain("\u2014");
+  });
+
   it("a reviewer must be on the list of people", async () => {
     const key = "k-" + crypto.randomUUID();
     const me = await newUser(call, E);

@@ -860,7 +860,7 @@ export const ShareReview = z.object({
   state: z.enum(["none", "pending", "met", "disagree"]),
   rule: DecisionRule,
   // One row for each reviewer: their pick (an option title or a reply) and when, or null while they have not picked.
-  reviewers: z.array(z.object({ name: z.string(), option: z.string().nullable(), body: z.string().nullable(), picked_at: z.string().nullable() })),
+  reviewers: z.array(z.object({ name: z.string(), option: z.string().nullable(), body: z.string().nullable(), picked_at: z.string().nullable(), key: z.string().optional() })),
 });
 export type ShareReview = z.infer<typeof ShareReview>;
 export const PersonLink = z.object({ name: z.string(), url: z.string() });

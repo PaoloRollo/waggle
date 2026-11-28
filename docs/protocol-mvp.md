@@ -2421,7 +2421,9 @@ round. Nothing here makes a call when Sharing is off.
     and a verdict, only the `deciding_answer_id` of a `met` verdict makes the reply; before that, and after `disagree`, every
     answer is kept and the case stays `needs_you` (`waggle_check` says pending, the agent is not woken), and the owner can
     still decide in the app. A relay that sends no verdict (an older one) keeps the first answer decides. `CaseShare` adds `reviewers`
-    and `decision_rule`; `SharingState` adds `review: { state, rule, reviewers: [{ name, option, body, picked_at }] }`.
+    and `decision_rule`; `SharingState` adds `review: { state, rule, reviewers: [{ key, name, option, body, picked_at }] }`. `key` is the full email or link name: the Mac matches a person to a pick by it.
+    With a `met` verdict from two or more reviewers, the reply text lists every counted reviewer: name, pick and note. The page state
+    adds `review.viewer_decides` (false for a person who is not a reviewer).
 
 ## Events (`events.subscribe`)
 

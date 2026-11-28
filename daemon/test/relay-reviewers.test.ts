@@ -175,6 +175,17 @@ describe("reviewers and the rule that makes the decision (WAG-426)", () => {
     expect(textOf(await client.callTool({ name: "waggle_check", arguments: { case_id: caseId } }))).toContain("Choice: a (Compact)");
   });
 
+  test("with All reviewers and the same option the agent reads every reviewer's name, pick and note", async () => {
+    const { relay, relayId, rpc, caseId, client } = await setup({ ...personal, reviewers: ["Ada", "Bo"], decision_rule: "all" });
+    relay.answer(relayId, { token: relay.tokenOf(relayId, "Ada") }, { option: "Compact", body: "but fix the typo", at: 100 });
+    relay.answer(relayId, { token: relay.tokenOf(relayId, "Bo") }, { option: "Compact", at: 200 });
+    await rpc.request("sharing.refresh", { case_id: caseId });
+    const text = textOf(await client.callTool({ name: "waggle_check", arguments: { case_id: caseId } }));
+    expect(text).toContain("Choice: a (Compact)");
+    expect(text).toContain("Ada: Compact. but fix the typo");
+    expect(text).toContain("Bo: Compact");
+  });
+
   test("with Any one reviewer the first review decides, and a pick from someone who is not a reviewer does not count", async () => {
     const { store, relay, relayId, rpc, caseId } = await setup({ ...personal, reviewers: ["Ada", "Bo"], decision_rule: "any" });
     relay.answer(relayId, { token: relay.tokenOf(relayId, "Cy") }, { option: "Detailed", at: 50 });

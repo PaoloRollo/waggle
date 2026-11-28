@@ -526,6 +526,7 @@ struct CasePaneDetailView: View {
             // The scroll gives way first, so the answer box and Send stay on screen at any window height. The box
             // keeps to the column's content edges, as the option rows above it do.
             VStack(spacing: 0) {
+                ReviewersDisagreeCard(model: sharing)
                 answerDock(inColumn: true)
                 footer
             }

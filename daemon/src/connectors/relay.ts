@@ -1354,7 +1354,7 @@ function reviewState(share: RelayShare | null): SharingState["review"] {
     rule: share.decision_rule,
     reviewers: share.reviewers.map((key) => {
       const r = v?.reviewers.find((x) => x.key === key);
-      return { name: r?.name ?? (key.includes("@") ? key.split("@")[0]! : key), option: r?.pick?.option ?? null, body: r?.pick?.body ?? null, picked_at: r?.pick ? new Date(r.pick.created_at).toISOString() : null };
+      return { key, name: r?.name ?? (key.includes("@") ? key.split("@")[0]! : key), option: r?.pick?.option ?? null, body: r?.pick?.body ?? null, picked_at: r?.pick ? new Date(r.pick.created_at).toISOString() : null };
     }),
   };
 }

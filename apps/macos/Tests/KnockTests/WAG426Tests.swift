@@ -118,4 +118,44 @@ struct WAG426Tests {
         #expect(m.pick(for: people[1]) == nil)
         #expect(!m.reviewersDisagree)
     }
+
+    @Test func twoEmailsWithTheSameStartKeepTheirOwnPick() async {
+        let review = ShareReview(
+            state: .pending, rule: .all,
+            reviewers: [
+                .init(name: "ana", option: "Waggle", body: nil, pickedAt: "2026-11-28T09:41:00.000Z", key: "ana@a.com"),
+                .init(name: "ana", option: nil, body: nil, pickedAt: nil, key: "ana@b.com"),
+            ])
+        let share = CaseShare(url: "u", mode: .emails, emails: ["ana@a.com", "ana@b.com"], reviewers: ["ana@a.com", "ana@b.com"])
+        let state = SharingState(enabled: true, sharedCount: 1, share: share, comments: [], error: nil, review: review)
+        let m = SharingModel(caseId: "c1", fetch: { state })
+        await m.load()
+        let people = m.people
+        #expect(m.pick(for: people[0])?.option == "Waggle")
+        #expect(m.pick(for: people[1]) == nil)
+    }
+
+    @Test func disagreeingReviewersShowEachPickInTheCase() async {
+        let review = ShareReview(
+            state: .disagree, rule: .all,
+            reviewers: [
+                .init(name: "ana", option: "Waggle", body: nil, pickedAt: "2026-11-28T09:41:00.000Z", key: "ana@a.com"),
+                .init(name: "bo", option: "Knock", body: nil, pickedAt: "2026-11-28T09:50:00.000Z", key: "bo@b.com"),
+            ])
+        let share = CaseShare(url: "u", mode: .emails, emails: ["ana@a.com", "bo@b.com"], reviewers: ["ana@a.com", "bo@b.com"])
+        let state = SharingState(enabled: true, sharedCount: 1, share: share, comments: [], error: nil, review: review)
+        let m = SharingModel(caseId: "c1", fetch: { state })
+        await m.load()
+        let now = KnockDateFormat.date(from: "2026-11-28T12:00:00.000Z")!
+        let rows = m.disagreeRows(now: now)
+        #expect(ShareSheetLogic.disagreeTitle == "Reviewers disagree")
+        #expect(rows.map(\.name) == ["Ana", "Bo"])
+        #expect(rows[0].text.hasPrefix("Picked \u{201C}Waggle\u{201D}"))
+        #expect(rows[1].text.hasPrefix("Picked \u{201C}Knock\u{201D}"))
+        // When they agree or wait, the case shows nothing.
+        let waiting = SharingState(enabled: true, sharedCount: 1, share: share, comments: [], error: nil, review: ShareReview(state: .pending, rule: .all, reviewers: review.reviewers))
+        let w = SharingModel(caseId: "c1", fetch: { waiting })
+        await w.load()
+        #expect(w.disagreeRows().isEmpty)
+    }
 }

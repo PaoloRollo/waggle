@@ -935,7 +935,7 @@ async function state(env: Env, request: Request, c: CaseRow): Promise<Response> 
     viewer: v ? { kind: v.kind, name: v.name, email: v.email, signed_in: v.signedIn, personal: v.personal === true, can_answer: canAnswer } : null,
     answer_mode: c.answer_mode ?? "signed_in",
     // WAG-426: who must review, the rule and the picks. The picks are in `answers` too.
-    review: review ? { rule: review.rule, state: review.state, reviewers: review.reviewers.map((r) => ({ name: r.name, picked: r.pick !== null })) } : null,
+    review: review ? { rule: review.rule, state: review.state, viewer_decides: !!v && review.reviewers.some((r) => r.key === viewerKey(v)), reviewers: review.reviewers.map((r) => ({ name: r.name, picked: r.pick !== null })) } : null,
     answers: answers.results.map((row) => publicAnswer(row, owner)),
     rounds: withSrc,
     comments: comments.results.map((row) => {
