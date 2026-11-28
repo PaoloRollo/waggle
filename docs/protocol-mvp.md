@@ -2400,6 +2400,28 @@ round. Nothing here makes a call when Sharing is off.
     answer, with "Answering as <name>" for a personal link and the account name for a signed-in person. At 800 px wide
     and below, the artifacts show as a card that opens full screen with the comment pins; above that the artifact is on the
     left and the options on the right.
+- Reviewers and the decision rule (WAG-426): the owner names who must review and how they decide, as in a GitHub PR review.
+  - Where the rule is checked: the relay checks it and says the result (`review`, below). The relay knows who answered (a
+    signed-in email or a personal link name). The daemon owns the case and the wake, and it wakes the agent only when the
+    relay says the rule is met. There is one rule function (`relay/src/review.ts`). The daemon does not repeat it.
+  - `sharing.start` and `sharing.update` add `reviewers?: string[]` (the emails of the list, or the names with a personal
+    link, at most 20) and `decision_rule?: "all" | "any"`. A reviewer must be on the list of people. With `signed_in` on an
+    open link case (no list) any email may be named. No reviewer: the first answer from anyone allowed decides (WAG-420, unchanged).
+    With one reviewer the rule does not matter. With two or more: `all` waits for every reviewer and they must pick the same
+    thing, `any` takes the first reviewer pick. A pick from a person who is not a reviewer is kept and does not count.
+  - Relay (migration 0010): `cases.decision_rule` (`all` default) and `case_reviewers (case_id, key, name)`. `POST /api/cases`
+    and `PATCH /api/cases/<id>` take `reviewers` and `decision_rule`; a PATCH that changes the list of people drops a reviewer who
+    left it. A reviewer picks once on a round (a second pick is 409 "You already picked"): a review never overwrites another.
+  - `GET /api/cases/<id>/comments` adds `review: { rule, state: "none" | "pending" | "met" | "disagree", reviewers: [{ key, name,
+    pick: { answer_id, option, body, items, created_at } | null }], deciding_answer_id }`. `none` = no reviewer. `met` names
+    the answer that makes the reply (`any`: the first reviewer pick; `all`: the pick that completed the set). `disagree` =
+    every reviewer picked, `all`, different picks. `GET .../state` adds `review: { rule, state, reviewers: [{ name, picked }] }`
+    for the page, which shows who the case waits for. Only the current round counts.
+  - Daemon (migration 60): `relay_shares.reviewers_json`, `decision_rule`, `review_json` (the last verdict). With reviewers
+    and a verdict, only the `deciding_answer_id` of a `met` verdict makes the reply; before that, and after `disagree`, every
+    answer is kept and the case stays `needs_you` (`waggle_check` says pending, the agent is not woken), and the owner can
+    still decide in the app. A relay that sends no verdict (an older one) keeps the first answer decides. `CaseShare` adds `reviewers`
+    and `decision_rule`; `SharingState` adds `review: { state, rule, reviewers: [{ name, option, body, picked_at }] }`.
 
 ## Events (`events.subscribe`)
 

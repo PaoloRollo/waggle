@@ -28,6 +28,9 @@ interface FakeCase {
   answerMode: "signed_in" | "personal_link";
   people: Map<string, string>;
   answers: Record<string, unknown>[];
+  // WAG-426: the people who must review (lower-case email or name) and the rule. None = the first answer decides.
+  reviewers: string[];
+  rule: "all" | "any";
   requestId: string | null;
   ownerEmail: string;
   deviceLabel: string;
@@ -107,6 +110,9 @@ export class FakeRelay {
       kind = "member";
     }
     if (!name) return 403;
+    // As the relay: a reviewer picks once on a round.
+    const key = (kind === "member" ? (who.email ?? name) : name).toLowerCase();
+    if (c.reviewers.includes(key) && c.answers.some((x) => (x.author_kind === "member" ? String(x.author_email) : String(x.author_name)).toLowerCase() === key)) return 409;
     c.answers.push({
       id: `a${c.answers.length + 1}x${Math.random().toString(36).slice(2, 6)}`,
       round_seq: c.rounds[c.rounds.length - 1]?.seq ?? 1,
@@ -119,6 +125,27 @@ export class FakeRelay {
       created_at: a.at ?? Date.now(),
     });
     return 201;
+  }
+
+  // The verdict of the rule, as the relay says it (the real rule is tested in relay/test/reviewers.test.ts).
+  // Test hook: answer like a relay from before WAG-426, with no verdict.
+  dropVerdict = false;
+
+  private review(c: FakeCase): Record<string, unknown> {
+    if (c.reviewers.length === 0) return { rule: c.rule, state: "none", reviewers: [], deciding_answer_id: null };
+    const keyOf = (a: Record<string, unknown>) => (a.author_kind === "member" ? String(a.author_email) : String(a.author_name)).toLowerCase();
+    const sorted = [...c.answers].sort((a, b) => (a.created_at as number) - (b.created_at as number));
+    const picks = c.reviewers.map((k) => sorted.find((a) => keyOf(a) === k) ?? null);
+    const given = picks.filter((p): p is Record<string, unknown> => p !== null);
+    let state = "pending";
+    let deciding: string | null = null;
+    if (c.rule === "any" || c.reviewers.length === 1) {
+      if (given.length > 0) [state, deciding] = ["met", String(given[0]!.id)];
+    } else if (given.length === c.reviewers.length) {
+      if (given.every((p) => p.option === given[0]!.option)) [state, deciding] = ["met", String(given[given.length - 1]!.id)];
+      else state = "disagree";
+    }
+    return { rule: c.rule, state, reviewers: c.reviewers.map((k, i) => ({ key: k, name: [...c.people.values()].find((n) => n.toLowerCase() === k) ?? k.split("@")[0], pick: picks[i] ? { answer_id: picks[i]!.id, option: picks[i]!.option, created_at: picks[i]!.created_at } : null })), deciding_answer_id: deciding };
   }
 
   // The newest ask the daemon sent for a case: the last round's, else the case's.
@@ -259,6 +286,8 @@ export class FakeRelay {
         answerMode,
         people: new Map(),
         answers: [],
+        reviewers: Array.isArray(body?.reviewers) ? (body.reviewers as unknown[]).map((r) => String(r).toLowerCase()) : [],
+        rule: body?.decision_rule === "any" ? "any" : "all",
         requestId,
         ownerEmail: device.email,
         deviceLabel: device.label,
@@ -374,6 +403,8 @@ export class FakeRelay {
       c.mode = String(mode);
       c.emails = mode === "emails" ? (emails as string[]) : [];
       c.answerMode = answerMode;
+      if (Array.isArray(body?.reviewers)) c.reviewers = (body.reviewers as unknown[]).map((r) => String(r).toLowerCase());
+      if (body?.decision_rule === "any" || body?.decision_rule === "all") c.rule = body.decision_rule;
       if (answerMode === "signed_in") c.people.clear();
       const links = answerMode === "personal_link" && Array.isArray(body?.people) ? this.linksFor(c, (body.people as unknown[]).filter((n): n is string => typeof n === "string")) : undefined;
       return json({ id: c.id, mode: c.mode, answer_mode: c.answerMode, ...(links ? { links } : {}), emails: c.emails, invited: c.emails.length, invites: this.invites ?? { sent: c.emails.length, failed: 0, limited: 0 } });
@@ -432,6 +463,7 @@ export class FakeRelay {
         comments: rows,
         // As the relay: every answer comes each time, the daemon keeps each once.
         answers: [...c.answers].sort((a, b) => (a.created_at as number) - (b.created_at as number) || (String(a.id) < String(b.id) ? -1 : 1)),
+        ...(this.dropVerdict ? {} : { review: this.review(c) }),
         resolved: c.comments.filter((x) => x.resolved_at).map((x) => ({ id: x.id, resolved_at: x.resolved_at, resolved_by: x.resolved_by })),
         case: { status: c.status, comments_closed: c.commentsClosed },
       });

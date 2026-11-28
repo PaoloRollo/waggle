@@ -768,8 +768,8 @@ export function startRpcServer(opts: {
       {
         params: SharingStartParams,
         handle: (p) => {
-          const { case_id, mode, emails, answer_mode, people } = p as { case_id: string; mode: "link" | "emails"; emails?: string[]; answer_mode?: "signed_in" | "personal_link"; people?: string[] };
-          return connectorStep(() => relay().share(case_id, mode, emails ?? [], { answer_mode, people }));
+          const { case_id, mode, emails, answer_mode, people, reviewers, decision_rule } = p as { case_id: string; mode: "link" | "emails"; emails?: string[]; answer_mode?: "signed_in" | "personal_link"; people?: string[]; reviewers?: string[]; decision_rule?: "all" | "any" };
+          return connectorStep(() => relay().share(case_id, mode, emails ?? [], { answer_mode, people, reviewers, decision_rule }));
         },
       },
     ],
@@ -781,8 +781,8 @@ export function startRpcServer(opts: {
       },
     ],
     ["sharing.update", { params: SharingUpdateParams, handle: (p) => {
-      const { case_id, mode, emails, answer_mode, people } = p as { case_id: string; mode: "link" | "emails"; emails?: string[]; answer_mode?: "signed_in" | "personal_link"; people?: string[] };
-      return connectorStep(() => relay().update(case_id, mode, emails ?? [], { answer_mode, people }));
+      const { case_id, mode, emails, answer_mode, people, reviewers, decision_rule } = p as { case_id: string; mode: "link" | "emails"; emails?: string[]; answer_mode?: "signed_in" | "personal_link"; people?: string[]; reviewers?: string[]; decision_rule?: "all" | "any" };
+      return connectorStep(() => relay().update(case_id, mode, emails ?? [], { answer_mode, people, reviewers, decision_rule }));
     } }],
     ["sharing.open_page", { params: SharingOpenPageParams, handle: (p) => connectorStep(() => relay().openPage((p as { case_id: string }).case_id)) }],
     ["account.get", { params: AccountEmptyParams, handle: () => relay().accountState() }],
