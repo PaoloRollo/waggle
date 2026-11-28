@@ -392,7 +392,7 @@ export class FakeRelay {
       const mode = body?.mode ?? c.mode;
       if (mode !== "link" && mode !== "emails") return json({ error: 'mode is "link" or "emails"' }, 400);
       const emails = Array.isArray(body?.emails) ? (body.emails as unknown[]) : mode === "emails" ? c.emails : [];
-      if (mode === "emails" && emails.length === 0) return json({ error: "List at least one email" }, 400);
+      if (mode === "emails" && c.mode !== "emails" && emails.length === 0) return json({ error: "List at least one email" }, 400);
       if (emails.length > 50) return json({ error: "50 emails at most" }, 400);
       for (const e of emails) {
         if (typeof e !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return json({ error: `${String(e)} is not an email address` }, 400);

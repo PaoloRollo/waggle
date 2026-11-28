@@ -229,6 +229,14 @@ struct ShareSheetView: View {
             ForEach(model.people) { person in
                 personRow(person)
             }
+            if let line = model.nobodyLine {
+                Text(line)
+                    .knockTextStyle(Theme.Typography.body12_5w400)
+                    .foregroundColor(Theme.Colors.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 4)
+                    .accessibilityIdentifier("share-nobody-line")
+            }
         }
     }
 

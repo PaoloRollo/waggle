@@ -192,17 +192,18 @@ enum ShareSheetLogic {
     // MARK: WAG-427: Anyone with the link
 
     static let openLinkTitle = "Anyone with the link"
-    static let lastPersonLine = "Keep at least one person, or switch the access."
+    /// WAG-428: the owner may remove the last person. The share stays live and nobody can answer.
+    static let nobodyLine = "Nobody can answer until you add a person."
 
     /// WAG-428: what a switch does, in one line before it happens.
     static func switchLine(from: SheetAccess, to: SheetAccess) -> String {
         switch (from, to) {
         case (.personal, .invited): return "Old personal links stop working. People sign in with their email. Reviewer roles reset."
-        case (.personal, .openLink): return "Old personal links stop working. Anyone who signs in can answer."
+        case (.personal, .openLink): return "Old personal links stop working. Anyone who signs in can answer. Reviewer roles reset."
         case (.invited, .personal): return "Each name gets a new personal link. Reviewer roles reset."
-        case (.openLink, .personal): return "Each name gets a new personal link."
-        case (.invited, .openLink): return "The list of people is dropped. Anyone who signs in can answer."
-        case (.openLink, .invited): return "Only the emails you add can answer."
+        case (.openLink, .personal): return "Each name gets a new personal link. Reviewer roles reset."
+        case (.invited, .openLink): return "The list of people is dropped. Anyone who signs in can answer. Reviewer roles reset."
+        case (.openLink, .invited): return "Only the emails you add can answer. Reviewer roles reset."
         default: return ""
         }
     }
@@ -449,10 +450,6 @@ final class SharingModel: ObservableObject {
     func removePerson(_ key: String) async {
         if isShared {
             guard let share = state.share else { return }
-            guard people.count > 1 else {
-                problem = ShareSheetLogic.lastPersonLine
-                return
-            }
             if share.answerMode == .personalLink {
                 // The relay cancels this one link. The case keeps its page link, the other links and the picks made.
                 let rest = reviewerKeys.filter { $0.lowercased() != key.lowercased() }.map { $0.lowercased() }
@@ -465,6 +462,12 @@ final class SharingModel: ObservableObject {
         } else {
             draftPeople.removeAll { $0.key == key }
         }
+    }
+
+    /// WAG-428: the one line of an emptied share. Nil for an open link, which has no list, and for a draft.
+    var nobodyLine: String? {
+        guard state.share != nil, !isOpenLink, people.isEmpty else { return nil }
+        return ShareSheetLogic.nobodyLine
     }
 
     /// WAG-428: every person row keeps "Remove", in every access mode.

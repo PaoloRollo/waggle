@@ -367,6 +367,13 @@ describe("Sharing with an account", () => {
     await expect(sharing.update(newCase("x"), "link")).rejects.toThrow("not shared");
   });
 
+  test("update empties the list of a share already in emails mode (WAG-428)", async () => {
+    await signIn();
+    await sharing.share(caseId, "emails", ["bob@example.test"]);
+    const state = await sharing.update(caseId, "emails", []);
+    expect(state.share).toMatchObject({ mode: "emails", emails: [] });
+  });
+
   test("update surfaces the relay's plain 400 and keeps the local row", async () => {
     await signIn();
     await sharing.share(caseId, "link");

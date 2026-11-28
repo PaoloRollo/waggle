@@ -694,7 +694,9 @@ async function patchCase(env: Env, request: Request, c: CaseRow): Promise<Respon
     if (mode === "emails" && (answerMode ?? c.answer_mode) === "personal_link") throw new HttpError(400, 'Personal links need mode "link"');
     const current = (await env.DB.prepare("SELECT email FROM case_emails WHERE case_id = ?").bind(c.id).all<{ email: string }>()).results.map((r) => r.email);
     const next = mode === "link" ? [] : b.emails === undefined ? current : emailList(b.emails);
-    if (mode === "emails" && next.length === 0) throw new HttpError(400, "List at least one email");
+    // WAG-428: an owner may empty the list of a share that is already in emails mode. Nobody but the owner then opens or
+    // answers the case. A switch from the open link to emails mode still needs a person.
+    if (mode === "emails" && c.mode !== "emails" && next.length === 0) throw new HttpError(400, "List at least one email");
     added = next.filter((e) => !current.includes(e));
     const removed = current.filter((e) => !next.includes(e));
     statements.push(

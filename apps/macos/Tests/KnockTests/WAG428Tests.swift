@@ -12,9 +12,12 @@ struct WAG428Tests {
             from: Data(#"{"url":"u","mode":"link","emails":[],"answer_mode":"personal_link","links":[{"name":"Ada","url":"l1"},{"name":"Bo","url":"l2"}],"reviewers":["ada"]}"#.utf8))
     }
 
-    private func model(share: CaseShare, calls: @escaping (AccessChange) -> Void = { _ in }) -> SharingModel {
+    private func model(share: CaseShare, calls: @escaping (AccessChange) -> Void = { _ in }, who: @escaping ([String]?) -> Void = { _ in }) -> SharingModel {
         let state = SharingState(enabled: true, sharedCount: 1, share: share, comments: [], error: nil)
-        return SharingModel(caseId: "c1", fetch: { state }, updateAccess: { change in
+        return SharingModel(caseId: "c1", fetch: { state }, updateWho: { _, emails, _, _, _ in
+            who(emails)
+            return state
+        }, updateAccess: { change in
             calls(change)
             return state
         })
@@ -40,14 +43,34 @@ struct WAG428Tests {
         #expect(seen?.mode == .link)
     }
 
-    @Test func theLastPersonStays() async throws {
-        var calls = 0
+    @Test func theLastPersonCanBeRemovedAndTheShareStaysLive() async throws {
+        var seen: AccessChange?
         let share = try JSONDecoder().decode(CaseShare.self, from: Data(#"{"url":"u","mode":"link","emails":[],"answer_mode":"personal_link","links":[{"name":"Ada","url":"l1"}]}"#.utf8))
-        let m = model(share: share) { _ in calls += 1 }
+        let m = model(share: share) { seen = $0 }
         await m.load()
         await m.removePerson("Ada")
-        #expect(calls == 0)
-        #expect(m.problem == ShareSheetLogic.lastPersonLine)
+        #expect(seen?.removePeople == ["Ada"])
+        #expect(m.problem == nil)
+        #expect(m.isShared)
+    }
+
+    @Test func removingTheLastEmailSendsAnEmptyList() async throws {
+        var sent: [String]?
+        let m = model(share: CaseShare(url: "u", mode: .emails, emails: ["a@example.com"]), who: { sent = $0 })
+        await m.load()
+        await m.removePerson("a@example.com")
+        #expect(sent == [])
+        #expect(m.problem == nil)
+    }
+
+    @Test func anEmptiedShareSaysNobodyCanAnswer() async throws {
+        let m = model(share: CaseShare(url: "u", mode: .emails, emails: []))
+        await m.load()
+        #expect(m.nobodyLine == "Nobody can answer until you add a person.")
+        #expect(!(m.nobodyLine ?? "").contains("\u{2014}"))
+        let open = model(share: CaseShare(url: "u", mode: .link, emails: []))
+        await open.load()
+        #expect(open.nobodyLine == nil)
     }
 
     @Test func theAccessRowKeepsAllThreeChoicesOnALiveShare() async throws {
@@ -72,7 +95,7 @@ struct WAG428Tests {
         let all: [(SheetAccess, SheetAccess)] = [(.personal, .invited), (.personal, .openLink), (.invited, .personal), (.openLink, .personal), (.invited, .openLink), (.openLink, .invited)]
         for (a, b) in all {
             let line = ShareSheetLogic.switchLine(from: a, to: b)
-            #expect(!line.isEmpty)
+            #expect(line.hasSuffix("Reviewer roles reset."))
             #expect(!line.contains("\u{2014}"))
         }
     }

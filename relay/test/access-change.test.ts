@@ -165,3 +165,32 @@ describe("change the access on a live share", () => {
     expect((await fetched(c)).answers.map((a) => a.author_name).length).toBe(2);
   });
 });
+
+describe("an empty list on a live share", () => {
+  it("emails mode accepts an empty list, the share stays live, and only the owner can answer or open it", async () => {
+    const c = await newCase({ mode: "emails", emails: ["ana@example.com"], answer_mode: undefined, people: undefined });
+    const ana = await webSignIn(call, E, "ana@example.com");
+    const res = await patch(c, { mode: "emails", emails: [] });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id: c.id, mode: "emails", emails: [] });
+    expect([401, 403, 404]).toContain((await answer(c, ana, "Waggle")).status);
+    expect([401, 403, 404]).toContain((await call(`/api/cases/${c.id}/state`, { headers: { cookie: ana } })).status);
+    const owner = await call(`/api/cases/${c.id}/comments`, { headers: c.auth });
+    expect(owner.status).toBe(200);
+  });
+
+  it("a new case in emails mode still needs one email", async () => {
+    const me = await newUser(call, E);
+    const res = await call("/api/cases", { method: "POST", headers: me.bearer, body: JSON.stringify({ title: "Name", owner_key_hash: await sha256Hex("k-" + crypto.randomUUID()), ask: ASK, mode: "emails", emails: [] }) });
+    expect(res.status).toBe(400);
+  });
+
+  it("personal links accept the removal of the last person, and the picks stay", async () => {
+    const c = await newCase({ people: ["Ashiv"] });
+    const ashiv = await open(c.links[0].url);
+    expect((await answer(c, ashiv, "Waggle")).status).toBe(201);
+    expect((await patch(c, { remove_people: ["Ashiv"] })).status).toBe(200);
+    expect([401, 403, 404]).toContain((await answer(c, ashiv, "Knock")).status);
+    expect((await fetched(c)).answers).toHaveLength(1);
+  });
+});

@@ -708,7 +708,8 @@ export class RelaySharing {
     const share = this.opts.store.getRelayShare(caseId);
     if (!share) throw new RelayError("That case is not shared.");
     const list = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter((e) => e !== ""))];
-    if (mode === "emails" && list.length === 0) throw new RelayError("Add at least one email.");
+    // WAG-428: the owner may empty the list of a share already in emails mode. A switch to emails mode needs a person.
+    if (mode === "emails" && share.mode !== "emails" && list.length === 0) throw new RelayError("Add at least one email.");
     if (list.length > MAX_EMAILS) throw new RelayError(`${MAX_EMAILS} emails at most.`);
     for (const e of list) if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new RelayError(`${e} is not an email address.`);
     const auth = this.ownerToken(share.relay_id);
