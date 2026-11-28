@@ -2366,9 +2366,22 @@ round. Nothing here makes a call when Sharing is off.
   own link (`<APP_ORIGIN>/p/<case>/<token>`); anyone who holds the link answers as that name. Personal links need
   mode `link`. The daemon sends `answer_mode` and `people` in `POST /api/cases` only for `personal_link`, so an older
   relay and the existing create body are unchanged. The relay answers `links: [{ name, url }]` once. It stores only a hash
-  of each token, so the daemon keeps the links in memory only (a restart empties them; the owner shares the case again for
-  new links). `CaseShare` adds `answer_mode` (an older daemon reads as `signed_in`) and `links: [{ name, url }]`.
-  A guest who only typed a name, and the owner, cannot answer.
+  of each token, so the daemon keeps the plain links in the macOS Keychain (one item, `relay-links.<relay id>`, a JSON
+  list, next to the owner key `relay-owner.<relay id>`). Copy link works after a restart. The links never go in knock.db
+  or a log. Stop sharing, delete, and a switch to `signed_in` remove the item. `CaseShare` adds `answer_mode` (an older daemon reads as `signed_in`) and `links: [{ name, url }]`.
+  A guest who only typed a name, and the owner, cannot answer. With `signed_in` on a case in `link` mode, any signed-in
+  person who can open the case may answer (there is no email list); on an `emails` case only the listed emails may.
+  A typed guest name cannot be the name of a person with a personal link on that case (case-insensitive). The answer
+  limit of a personal link person (20 an hour) is kept for the person link, not the session, so opening the link again
+  does not reset it.
+  - Several items (F3): when the case has more than one item, the `ask` the daemon sends adds `items: [{ id, need,
+    recommendation?, options?: [{ title, label, recommended? }] }]` (`need` is the item question; `recommendation` is the
+    item's reason). The top-level `need`, `why` and `options` stay. The page shows each item and the answer is
+    `POST /api/cases/<id>/answers { items: [{ item_id, option?, body? }] }`, one entry for every item (a missing or
+    unknown item, or an option the item does not offer, is 400). The relay keeps it in `answers.items` (JSON, migration
+    0009) and `GET .../comments` returns `items` on that answer. The daemon keeps it in `relay_answers.items_json` and, for
+    the first answer, submits `item_answers` like an app answer: `choice` (the option id; `choices` with a `many` item) and
+    `note`, or `text` for a `reply` item, with `confirmed: true`. A single ask is unchanged.
   - The page sends `POST /api/cases/<id>/answers { option?, body? }` (one of the two at least). `option` is the option
     title. The relay keeps every answer in `answers` (migration 0008) with the name, kind (`member` or `person`), email
     (members only) and time. A second answer never replaces a first. A decided case takes no new answer (409).

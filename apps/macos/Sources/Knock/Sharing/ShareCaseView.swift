@@ -190,7 +190,7 @@ struct ShareSheetView: View {
         }
     }
 
-    /// The personal links after sharing, each with its own Copy button. They stay on this Mac until the app restarts.
+    /// The personal links after sharing, each with its own Copy button. They stay in the Keychain on this Mac until sharing stops.
     private func personLinks(_ links: [PersonLink]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("PERSONAL LINKS")

@@ -768,7 +768,7 @@ struct CaseShare: Codable, Equatable, Sendable {
     let stoppable: Bool
     /// Who may answer (WAG-420). An older daemon sends none: that reads as signed in.
     let answerMode: SharingAnswerMode
-    /// The personal links this Mac still holds. They live in memory only, so a restart empties them.
+    /// The personal links this Mac holds. The daemon keeps them in the Keychain, so a restart keeps them.
     let links: [PersonLink]
 
     init(
