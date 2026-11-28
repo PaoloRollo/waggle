@@ -748,18 +748,39 @@ struct SharedComment: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Who may answer on the shared page (WAG-420).
+enum SharingAnswerMode: String, Codable, Sendable {
+    case signedIn = "signed_in"
+    case personalLink = "personal_link"
+}
+
+/// One personal link: the name and the page address for that person (WAG-420).
+struct PersonLink: Codable, Equatable, Sendable {
+    let name: String
+    let url: String
+}
+
 struct CaseShare: Codable, Equatable, Sendable {
     let url: String
     let mode: SharingMode
     let emails: [String]
     /// False when this Mac no longer has the key for the link, so it cannot be stopped from here (WAG-391).
     let stoppable: Bool
+    /// Who may answer (WAG-420). An older daemon sends none: that reads as signed in.
+    let answerMode: SharingAnswerMode
+    /// The personal links this Mac still holds. They live in memory only, so a restart empties them.
+    let links: [PersonLink]
 
-    init(url: String, mode: SharingMode, emails: [String], stoppable: Bool = true) {
+    init(
+        url: String, mode: SharingMode, emails: [String], stoppable: Bool = true,
+        answerMode: SharingAnswerMode = .signedIn, links: [PersonLink] = []
+    ) {
         self.url = url
         self.mode = mode
         self.emails = emails
         self.stoppable = stoppable
+        self.answerMode = answerMode
+        self.links = links
     }
 
     init(from decoder: Decoder) throws {
@@ -768,9 +789,14 @@ struct CaseShare: Codable, Equatable, Sendable {
         mode = try c.decode(SharingMode.self, forKey: .mode)
         emails = try c.decode([String].self, forKey: .emails)
         stoppable = try c.decodeIfPresent(Bool.self, forKey: .stoppable) ?? true
+        answerMode = try c.decodeIfPresent(SharingAnswerMode.self, forKey: .answerMode) ?? .signedIn
+        links = try c.decodeIfPresent([PersonLink].self, forKey: .links) ?? []
     }
 
-    private enum CodingKeys: String, CodingKey { case url, mode, emails, stoppable }
+    private enum CodingKeys: String, CodingKey {
+        case url, mode, emails, stoppable, links
+        case answerMode = "answer_mode"
+    }
 }
 
 /// A round the relay can never take (too big, too many files), with a plain reason.
@@ -859,10 +885,13 @@ struct SharingUpdateParams: Encodable, Sendable {
     let caseId: String
     let mode: SharingMode
     let emails: [String]?
+    let answerMode: SharingAnswerMode?
+    let people: [String]?
 
     private enum CodingKeys: String, CodingKey {
         case caseId = "case_id"
-        case mode, emails
+        case answerMode = "answer_mode"
+        case mode, emails, people
     }
 }
 
@@ -970,10 +999,13 @@ struct SharingStartParams: Encodable, Sendable {
     let caseId: String
     let mode: SharingMode
     let emails: [String]
+    let answerMode: SharingAnswerMode?
+    let people: [String]?
 
     private enum CodingKeys: String, CodingKey {
         case caseId = "case_id"
-        case mode, emails
+        case answerMode = "answer_mode"
+        case mode, emails, people
     }
 }
 

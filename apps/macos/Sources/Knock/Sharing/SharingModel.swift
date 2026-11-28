@@ -98,6 +98,18 @@ enum ShareSheetLogic {
         parseEmails(text).first { !isEmail($0) }
     }
 
+    /// The names for personal links: split on commas and new lines, trimmed, no empty ones, no repeats, at most 20.
+    static func parsePeople(_ text: String) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for part in text.split(whereSeparator: { $0 == "," || $0 == "\n" }) {
+            let name = part.trimmingCharacters(in: .whitespaces)
+            if name.isEmpty || name.count > 80 || !seen.insert(name.lowercased()).inserted { continue }
+            out.append(name)
+        }
+        return Array(out.prefix(20))
+    }
+
     /// The title of the sheet's main button: it says "Try again" after a failure.
     static func primaryTitle(busy: Bool, problem: String?) -> String {
         busy ? "Sharing..." : (problem != nil ? "Try again" : "Share")
@@ -121,6 +133,10 @@ final class SharingModel: ObservableObject {
     @Published var problem: String?
     @Published var mode: SharingMode = .link
     @Published var emailText = ""
+    /// Who may answer on the page (WAG-420). Set at share time.
+    @Published var answerMode: SharingAnswerMode = .signedIn
+    /// The names for personal links, comma or line separated.
+    @Published var peopleText = ""
     /// True for a short while after "Copy link", so the button can say "Copied".
     @Published private(set) var copied = false
     /// True once the daemon answered at least once. Until then `state` is the placeholder, not the truth.
@@ -196,7 +212,10 @@ final class SharingModel: ObservableObject {
     var commentsClosed: Bool { state.commentsClosed }
     /// The words under the audience choice when a case that was shared before is shared again.
     var newLinkNote: String? { TeamCommentCopy.newLinkNote(shared: isShared, sharedBefore: state.sharedBefore) }
-    var canShare: Bool { state.enabled && ShareSheetLogic.canShare(mode: mode, emailText: emailText, busy: isBusy) }
+    var canShare: Bool {
+        state.enabled && ShareSheetLogic.canShare(mode: mode, emailText: emailText, busy: isBusy)
+            && (answerMode == .signedIn || !ShareSheetLogic.parsePeople(peopleText).isEmpty)
+    }
     /// The line under the sheet: what the model knows went wrong, else the relay's last problem.
     var errorLine: String? {
         if let problem { return problem }
@@ -243,7 +262,12 @@ final class SharingModel: ObservableObject {
     func share() async {
         guard canShare else { return }
         guard let client else { return }
-        await run { [self] in try await client.sharingStart(caseId: caseId, mode: mode, emails: ShareSheetLogic.parseEmails(emailText)) }
+        let personal = answerMode == .personalLink
+        await run { [self] in
+            try await client.sharingStart(
+                caseId: caseId, mode: personal ? .link : mode, emails: personal ? [] : ShareSheetLogic.parseEmails(emailText),
+                answerMode: personal ? .personalLink : nil, people: personal ? ShareSheetLogic.parsePeople(peopleText) : nil)
+        }
     }
 
     func stopSharing() async {

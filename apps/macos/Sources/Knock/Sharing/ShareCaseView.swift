@@ -79,6 +79,7 @@ struct ShareSheetView: View {
     let onClose: () -> Void
     var onViewComments: (() -> Void)?
     @FocusState private var emailFocused: Bool
+    @FocusState private var peopleFocused: Bool
     @State private var confirmsStop = false
 
     var body: some View {
@@ -137,7 +138,81 @@ struct ShareSheetView: View {
         }
     }
 
-    private var chooseBody: some View { audienceChoice(showsExplainer: true) }
+    private var chooseBody: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if model.answerMode == .signedIn { audienceChoice(showsExplainer: false) }
+            answerChoice
+            Text(ShareSheetLogic.whatIsShared)
+                .knockTextStyle(Theme.Typography.body12_5w400)
+                .foregroundColor(Theme.Colors.ink3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .animation(.easeOut(duration: 0.18), value: model.answerMode)
+    }
+
+    /// WAG-420: who can answer on the page. Set at share time.
+    private var answerChoice: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("WHO CAN ANSWER")
+                .knockTextStyle(Theme.AskDoc.Typography.monoLabel10_5)
+                .foregroundColor(Theme.Colors.ink3)
+            ShareChoiceRow(
+                title: "Only people invited", detail: "People on your list sign in, then pick an option or write a reply.",
+                isChosen: model.answerMode == .signedIn
+            ) { model.answerMode = .signedIn }
+            ShareChoiceRow(
+                title: "Personal links", detail: "Each person gets their own link. Anyone with that link can answer as that person.",
+                isChosen: model.answerMode == .personalLink
+            ) {
+                model.answerMode = .personalLink
+                model.mode = .link
+                peopleFocused = true
+            }
+            if model.answerMode == .personalLink {
+                TextField("Ada, Bo", text: $model.peopleText)
+                    .textFieldStyle(.plain)
+                    .focused($peopleFocused)
+                    .accessibilityLabel("Names")
+                    .knockTextStyle(Theme.Typography.body13w400)
+                    .foregroundColor(Theme.Colors.ink)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 10)
+                    .background(Theme.Colors.list)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(peopleFocused ? Theme.Colors.honey500 : Theme.Colors.line, lineWidth: 1))
+                    .padding(.top, 4)
+                    .onAppear { peopleFocused = true }
+                Text("Type one name for each person, with commas between them.")
+                    .knockTextStyle(Theme.Typography.body12_5w400)
+                    .foregroundColor(Theme.Colors.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// The personal links after sharing, each with its own Copy button. They stay on this Mac until the app restarts.
+    private func personLinks(_ links: [PersonLink]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("PERSONAL LINKS")
+                .knockTextStyle(Theme.AskDoc.Typography.monoLabel10_5)
+                .foregroundColor(Theme.Colors.ink3)
+            ForEach(links, id: \.name) { link in
+                HStack(spacing: 8) {
+                    Text(link.name)
+                        .knockTextStyle(Theme.Typography.rowTitle13_5w600)
+                        .foregroundColor(Theme.Colors.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(link.url, forType: .string)
+                    }
+                    .buttonStyle(SettingsButtonStyle(kind: .secondary))
+                    .accessibilityLabel("Copy link for \(link.name)")
+                    .pointerCursor()
+                }
+            }
+        }
+    }
 
     private func audienceChoice(showsExplainer: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -196,7 +271,11 @@ struct ShareSheetView: View {
 
     private func sharedBody(_ share: CaseShare) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            linkCard(share)
+            if share.answerMode == .personalLink, !share.links.isEmpty {
+                personLinks(share.links)
+            } else {
+                linkCard(share)
+            }
             if model.isChangingAudience {
                 audienceChoice(showsExplainer: false)
             } else {
