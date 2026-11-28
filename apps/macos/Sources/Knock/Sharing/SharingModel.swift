@@ -188,6 +188,20 @@ enum ShareSheetLogic {
     /// The line when the reviewers picked different things.
     static let disagreeTitle = "Reviewers disagree"
     static let disagreeLine = "Reviewers disagree. Their picks are above. Decide in the case."
+
+    // MARK: WAG-427: Anyone with the link
+
+    static let openLinkTitle = "Anyone with the link"
+    static let openLinkNote = "Anyone who opens the link can sign in and answer."
+    /// No list of people in this mode, so nobody is marked "Must review". Answers still need sign-in (relay mayAnswer).
+    static let openLinkRuleLine = "Anyone who signs in can pick. The first pick decides."
+}
+
+/// WAG-427: the three choices of the access row.
+enum SheetAccess: Sendable {
+    case invited
+    case personal
+    case openLink
 }
 
 /// WAG-426: what a person in the sheet may do. "Must review" makes their pick needed to decide.
@@ -231,6 +245,8 @@ final class SharingModel: ObservableObject {
     @Published var newPerson = ""
     @Published var newRole: PersonRole = .answer
     @Published var draftRule: DecisionRule = .all
+    /// WAG-427: before sharing, true when the access row says "Anyone with the link".
+    @Published private(set) var draftOpenLink = false
     /// A plain line under the invite field when what was typed cannot be added.
     @Published private(set) var inviteProblem: String?
     /// True for a short while after "Copy link", so the button can say "Copied".
@@ -331,9 +347,12 @@ final class SharingModel: ObservableObject {
     /// The rule is chosen only with two or more reviewers.
     var showsRule: Bool { reviewerKeys.count >= 2 }
     var rule: DecisionRule { state.share?.decisionRule ?? draftRule }
-    var ruleLine: String { ShareSheetLogic.ruleLine(reviewers: reviewerKeys, rule: rule) }
+    var ruleLine: String { isOpenLink ? ShareSheetLogic.openLinkRuleLine : ShareSheetLogic.ruleLine(reviewers: reviewerKeys, rule: rule) }
     var ruleTitle: String { ShareSheetLogic.ruleTitle(rule, reviewerCount: reviewerKeys.count) }
     var isPersonal: Bool { state.share.map { $0.answerMode == .personalLink } ?? (answerMode == .personalLink) }
+    /// WAG-427: an open-link share (relay mode link, signed-in answers, no list), or the draft choice before sharing.
+    var isOpenLink: Bool { state.share.map { $0.mode == .link && $0.answerMode != .personalLink } ?? draftOpenLink }
+    var access: SheetAccess { isOpenLink ? .openLink : (isPersonal ? .personal : .invited) }
     /// "Reviewers disagree": the case waits for the owner.
     var reviewersDisagree: Bool { isShared && state.review.state == .disagree }
 
@@ -415,10 +434,18 @@ final class SharingModel: ObservableObject {
 
     /// The access row before sharing: people invited, or personal links. A change starts a new list: emails and names do not mix.
     func setAccess(_ mode: SharingAnswerMode) {
-        guard !isShared, answerMode != mode else { return }
-        answerMode = mode
-        self.mode = mode == .personalLink ? .link : .emails
+        setAccess(mode == .personalLink ? SheetAccess.personal : .invited)
+    }
+
+    /// WAG-427: the same row with its third choice. Access changes only before sharing.
+    func setAccess(_ access: SheetAccess) {
+        guard !isShared, self.access != access else { return }
+        answerMode = access == .personal ? .personalLink : .signedIn
+        mode = access == .invited ? .emails : .link
+        draftOpenLink = access == .openLink
         draftPeople = []
+        draftRule = .all
+        newRole = .answer
         inviteProblem = nil
     }
 
@@ -435,7 +462,7 @@ final class SharingModel: ObservableObject {
     }
 
     /// The sheet can share when the list has a person and the sheet is not busy.
-    var canShareList: Bool { state.enabled && !isBusy && !draftPeople.isEmpty && canShare }
+    var canShareList: Bool { state.enabled && !isBusy && (isOpenLink || !draftPeople.isEmpty) && canShare }
     /// The line under the sheet: what the model knows went wrong, else the relay's last problem.
     var errorLine: String? {
         if let problem { return problem }
