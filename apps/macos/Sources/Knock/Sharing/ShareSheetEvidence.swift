@@ -22,8 +22,8 @@ enum ShareSheetEvidence {
         let delay = parts.count > 2 ? Double(parts[2]) ?? 3 : 3
         switch state {
         case "emails":
-            model.mode = .emails
-            model.emailText = "ada@example.com, bo@example.com"
+            model.setAccess(.signedIn)
+            model.draftPeople = [SheetPerson(key: "ashiv@example.com", role: .review), SheetPerson(key: "marcel@example.com", role: .review), SheetPerson(key: "andrea@example.com", role: .answer)]
         case "error":
             model.mode = .link
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Task { await model.share() } }

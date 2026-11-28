@@ -850,6 +850,19 @@ export const SharedAnswer = z.object({
   decided: z.boolean(),
 });
 export type SharedAnswer = z.infer<typeof SharedAnswer>;
+// WAG-426: who decides. The people marked "Must review" are the reviewers. With none, the first answer from anyone allowed decides.
+// With two or more, "all" waits for every reviewer to pick the same, "any" takes the first reviewer pick.
+export const DecisionRule = z.enum(["all", "any"]);
+export type DecisionRule = z.infer<typeof DecisionRule>;
+export const ReviewerList = z.array(z.string().trim().min(1).max(200)).max(20);
+// The state of the rule for one share, as the relay says it. "none": no reviewer, the first answer decides.
+export const ShareReview = z.object({
+  state: z.enum(["none", "pending", "met", "disagree"]),
+  rule: DecisionRule,
+  // One row for each reviewer: their pick (an option title or a reply) and when, or null while they have not picked.
+  reviewers: z.array(z.object({ name: z.string(), option: z.string().nullable(), body: z.string().nullable(), picked_at: z.string().nullable(), key: z.string().optional() })),
+});
+export type ShareReview = z.infer<typeof ShareReview>;
 export const PersonLink = z.object({ name: z.string(), url: z.string() });
 export type PersonLink = z.infer<typeof PersonLink>;
 // Where a comment points: a quote with its context, or an area box. Both are optional.
@@ -918,6 +931,9 @@ export const SharingUpdateParams = z
     emails: z.array(z.string().max(200)).max(50).optional(),
     answer_mode: SharingAnswerMode.optional(),
     people: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+    // WAG-426: the people who must review (the emails or names on the list) and the rule for two or more.
+    reviewers: ReviewerList.optional(),
+    decision_rule: DecisionRule.optional(),
   })
   .strict();
 export type SharingUpdateParams = z.infer<typeof SharingUpdateParams>;
@@ -934,6 +950,9 @@ export const CaseShare = z.object({
   // The personal links, one per name. The daemon keeps them in the Keychain (never in knock.db): the relay keeps only
   // a hash. Stop sharing or delete removes them.
   links: z.array(PersonLink),
+  // WAG-426: the people marked "Must review" (lower case) and the rule. No reviewer: the first answer decides.
+  reviewers: z.array(z.string()),
+  decision_rule: DecisionRule,
   // False when this Mac no longer has the owner key: the link cannot be stopped from here (WAG-391).
   stoppable: z.boolean(),
 });
@@ -953,6 +972,8 @@ export const SharingState = z.object({
   comments: z.array(SharedComment),
   // WAG-420: every answer from the page, oldest first. Empty for an older daemon.
   answers: z.array(SharedAnswer),
+  // WAG-426: the rule and each reviewer's pick. state "none" when no one must review.
+  review: ShareReview,
   // The last problem with the relay for this case, in one plain line, or null.
   error: z.string().nullable(),
   // Rounds the relay can never take (too big, too many files), each with a plain reason (WAG-391).
@@ -1004,6 +1025,9 @@ export const SharingStartParams = z
     emails: z.array(z.string().max(200)).max(50).optional(),
     answer_mode: SharingAnswerMode.optional(),
     people: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+    // WAG-426: the people who must review (the emails or names on the list) and the rule for two or more.
+    reviewers: ReviewerList.optional(),
+    decision_rule: DecisionRule.optional(),
   })
   .strict();
 export type SharingStartParams = z.infer<typeof SharingStartParams>;

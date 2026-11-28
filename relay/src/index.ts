@@ -21,6 +21,7 @@ import { FONTS } from "./fonts";
 import { body, EMAIL, HttpError, json, text } from "./http";
 import { inviteMail, sendMail } from "./mail";
 import { casePage, notFoundPage } from "./page";
+import { answerKey, reviewOf, type DecisionRule } from "./review";
 import { BadInput, cleanPath, contentId, roundStore, StoreError, type RoundFile } from "./store";
 
 export type { Env };
@@ -150,10 +151,11 @@ type CaseRow = {
   decided?: string | null;
   comments_closed?: number;
   answer_mode?: "signed_in" | "personal_link";
+  decision_rule?: DecisionRule;
 };
 
 async function loadCase(env: Env, id: string): Promise<CaseRow> {
-  const row = await env.DB.prepare("SELECT id, title, mode, repo, ask, owner_user_id, status, decided, comments_closed, answer_mode FROM cases WHERE id = ?").bind(id).first<CaseRow>();
+  const row = await env.DB.prepare("SELECT id, title, mode, repo, ask, owner_user_id, status, decided, comments_closed, answer_mode, decision_rule FROM cases WHERE id = ?").bind(id).first<CaseRow>();
   if (!row) throw new HttpError(404, "No such case");
   return row;
 }
@@ -318,6 +320,8 @@ async function app(request: Request, env: Env, url: URL): Promise<Response> {
       return json({
         comments: rows.results.map((row) => publicComment(row)),
         answers: answers.results.map((row) => publicAnswer(row, true)),
+        // WAG-426: the rule and each reviewer's pick. Null when no one must review: the first answer decides.
+        review: (await reviewOf(env, id, c.decision_rule)) ?? { rule: c.decision_rule ?? "all", state: "none", reviewers: [], deciding_answer_id: null },
         resolved: resolved.results,
         case: { status: c.status ?? "open", comments_closed: !!c.comments_closed },
       });
@@ -403,6 +407,11 @@ async function addAnswer(env: Env, request: Request, c: CaseRow, v: Viewer): Pro
     throw new HttpError(403, c.answer_mode === "personal_link" ? "Open the personal link the owner sent you to answer." : "Only the people invited can answer. Sign in with your invited email.");
   }
   if ((c.status ?? "open") === "decided") throw new HttpError(409, "This ask already has an answer.");
+  // WAG-426: a review is kept as it is. A reviewer who picked cannot pick again on this round.
+  const mine = await env.DB.prepare("SELECT 1 FROM case_reviewers r JOIN answers a ON a.case_id = r.case_id WHERE r.case_id = ? AND r.key = ? AND a.round_seq = (SELECT COALESCE(MAX(seq), 0) FROM rounds WHERE case_id = ?) AND lower(CASE WHEN a.author_kind = 'member' AND a.author_email IS NOT NULL THEN a.author_email ELSE a.author_name END) = r.key")
+    .bind(c.id, viewerKey(v), c.id)
+    .first();
+  if (mine) throw new HttpError(409, "You already picked. Your pick is kept.");
   const ask = parseAsk(c.ask);
   if (!ask) throw new HttpError(400, "There is nothing to answer yet.");
   const b = await body<{ option?: unknown; body?: unknown; items?: unknown }>(request);
@@ -463,6 +472,43 @@ async function addAnswer(env: Env, request: Request, c: CaseRow, v: Viewer): Pro
     .bind(row.id, row.case_id, row.round_seq, row.option, row.body, row.items, row.author_kind, row.author_name, row.author_email, row.author_user_id, row.author_key, row.created_at)
     .run();
   return json({ answer: publicAnswer(row, false) }, 201);
+}
+
+// The key a reviewer has in case_reviewers: the signed-in email, else the personal link name.
+function viewerKey(v: Viewer): string {
+  return (v.personal || !v.email ? v.name : v.email).toLowerCase();
+}
+
+function ruleOf(v: unknown): DecisionRule | undefined {
+  if (v === undefined) return undefined;
+  if (v !== "all" && v !== "any") throw new HttpError(400, 'decision_rule is "all" or "any"');
+  return v;
+}
+
+// The people who must review. Each one is on the list of people (emails, or names with a personal link). On an open
+// link case with sign-in there is no list, so any valid email may be named.
+function reviewersOf(v: unknown, answerMode: "signed_in" | "personal_link", mode: string, emails: string[], people: string[]): { key: string; name: string }[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw new HttpError(400, "reviewers must be a list");
+  if (v.length > LIMITS.peoplePerCase) throw new HttpError(400, `${LIMITS.peoplePerCase} reviewers at most`);
+  const out = new Map<string, { key: string; name: string }>();
+  for (const x of v) {
+    const s = text(typeof x === "string" ? x.normalize("NFKC").replace(/\p{Cf}/gu, "") : x, "reviewer", 200)!.toLowerCase();
+    const r = reviewerFit(s, answerMode, mode, emails, people);
+    if (!r) throw new HttpError(400, `${s} is not on the list of people, so it cannot be a reviewer`);
+    out.set(r.key, r);
+  }
+  return [...out.values()];
+}
+
+function reviewerFit(key: string, answerMode: "signed_in" | "personal_link", mode: string, emails: string[], people: string[]): { key: string; name: string } | null {
+  if (answerMode === "personal_link") {
+    const name = people.find((p) => p.toLowerCase() === key);
+    return name ? { key, name } : null;
+  }
+  if (!EMAIL.test(key)) return null;
+  if (mode === "emails" && !emails.includes(key)) return null;
+  return { key, name: key.split("@")[0] };
 }
 
 const PERSON_NAME_MAX = 60;
@@ -597,14 +643,15 @@ function parseDecision(v: unknown): Decision | null {
 
 // One change of a case by its owner: the audience, the ask, the decision, closed comments. Any mix of them.
 async function patchCase(env: Env, request: Request, c: CaseRow): Promise<Response> {
-  const b = await body<{ mode?: unknown; emails?: unknown; ask?: unknown; round_seq?: unknown; status?: unknown; decided?: unknown; comments_closed?: unknown; answer_mode?: unknown; people?: unknown }>(request);
+  const b = await body<{ mode?: unknown; emails?: unknown; ask?: unknown; round_seq?: unknown; status?: unknown; decided?: unknown; comments_closed?: unknown; answer_mode?: unknown; people?: unknown; reviewers?: unknown; decision_rule?: unknown }>(request);
+  const rule = ruleOf(b.decision_rule);
   const audience = b.mode !== undefined || b.emails !== undefined;
   const answerMode = answerModeOf(b.answer_mode);
   const answering = answerMode !== undefined || b.people !== undefined;
   const ask = b.ask === undefined || b.ask === null ? null : askOf(b.ask);
   if (b.status !== undefined && b.status !== "open" && b.status !== "decided") throw new HttpError(400, 'status is "open" or "decided"');
   if (b.comments_closed !== undefined && typeof b.comments_closed !== "boolean") throw new HttpError(400, "comments_closed must be true or false");
-  if (!audience && !answering && !ask && b.status === undefined && b.comments_closed === undefined) throw new HttpError(400, "Send a mode, a list of emails, an ask, a status or comments_closed");
+  if (!audience && !answering && !ask && rule === undefined && b.reviewers === undefined && b.status === undefined && b.comments_closed === undefined) throw new HttpError(400, "Send a mode, a list of emails, an ask, a status or comments_closed");
 
   const statements: D1PreparedStatement[] = [];
   let reply: Record<string, unknown> = { id: c.id };
@@ -622,6 +669,7 @@ async function patchCase(env: Env, request: Request, c: CaseRow): Promise<Respon
     links = people.length ? await personLinks(env, c.id, people) : undefined;
     reply = { ...reply, answer_mode: next, ...(links ? { links } : {}) };
   }
+  let finalEmails: string[] | null = null;
   if (audience) {
     const mode = b.mode === undefined ? c.mode : b.mode;
     if (mode !== "link" && mode !== "emails") throw new HttpError(400, 'mode is "link" or "emails"');
@@ -638,7 +686,29 @@ async function patchCase(env: Env, request: Request, c: CaseRow): Promise<Respon
     );
     // Guests have no place in a list: their sessions end when the case goes to emails mode.
     if (mode === "emails") statements.push(env.DB.prepare("DELETE FROM sessions WHERE case_id = ? AND kind = 'guest'").bind(c.id));
+    finalEmails = next;
     reply = { ...reply, mode, emails: next };
+  }
+  // WAG-426: the reviewers and the rule. Reviewers stay on the list of people: a person who leaves the list leaves the reviewers.
+  if (rule !== undefined) {
+    statements.push(env.DB.prepare("UPDATE cases SET decision_rule = ? WHERE id = ?").bind(rule, c.id));
+    reply = { ...reply, decision_rule: rule };
+  }
+  if (b.reviewers !== undefined || audience || answering) {
+    const answerNow = (reply.answer_mode as "signed_in" | "personal_link" | undefined) ?? c.answer_mode ?? "signed_in";
+    const modeNow = (reply.mode as string | undefined) ?? c.mode;
+    const emailsNow = finalEmails ?? (await env.DB.prepare("SELECT email FROM case_emails WHERE case_id = ?").bind(c.id).all<{ email: string }>()).results.map((r) => r.email);
+    let peopleNow: string[] = [];
+    if (answerNow === "personal_link") {
+      const kept = answering && c.answer_mode !== "personal_link" ? [] : (await env.DB.prepare("SELECT name FROM person_links WHERE case_id = ?").bind(c.id).all<{ name: string }>()).results.map((r) => r.name);
+      peopleNow = [...new Map([...kept, ...(links?.map((l) => l.name) ?? [])].map((n) => [n.toLowerCase(), n])).values()];
+    }
+    const next =
+      b.reviewers !== undefined
+        ? reviewersOf(b.reviewers, answerNow, modeNow, emailsNow, peopleNow)
+        : (await env.DB.prepare("SELECT key FROM case_reviewers WHERE case_id = ?").bind(c.id).all<{ key: string }>()).results.flatMap((r) => reviewerFit(r.key, answerNow, modeNow, emailsNow, peopleNow) ?? []);
+    statements.push(env.DB.prepare("DELETE FROM case_reviewers WHERE case_id = ?").bind(c.id), ...next.map((r) => env.DB.prepare("INSERT INTO case_reviewers (case_id, key, name) VALUES (?, ?, ?)").bind(c.id, r.key, r.name)));
+    if (b.reviewers !== undefined) reply = { ...reply, reviewers: next.map((r) => r.key) };
   }
   // A new need or new options reopen the case, unless the same call says which status it has.
   let status = b.status as "open" | "decided" | undefined;
@@ -668,7 +738,7 @@ async function patchCase(env: Env, request: Request, c: CaseRow): Promise<Respon
     const invites = await invite(env, c, added);
     reply = { ...reply, invited: invites.sent, invites };
   }
-  if ((audience || answering) && !ask && b.status === undefined && b.comments_closed === undefined) return json(reply);
+  if ((audience || answering || rule !== undefined || b.reviewers !== undefined) && !ask && b.status === undefined && b.comments_closed === undefined) return json(reply);
   const now = await env.DB.prepare("SELECT status, comments_closed FROM cases WHERE id = ?").bind(c.id).first<{ status: string; comments_closed: number }>();
   return json({ ...reply, status: now?.status ?? "open", comments_closed: !!now?.comments_closed });
 }
@@ -688,7 +758,7 @@ async function createCase(env: Env, request: Request): Promise<Response> {
   // A case needs an account: the Mac signs in first (the device flow).
   const owner = await deviceUser(env, request);
   if (!owner) throw new HttpError(401, "Sign in to Waggle first.");
-  const b = await body<{ title?: unknown; mode?: unknown; emails?: unknown; owner_key_hash?: unknown; ask?: unknown; request_id?: unknown; answer_mode?: unknown; people?: unknown }>(request);
+  const b = await body<{ title?: unknown; mode?: unknown; emails?: unknown; owner_key_hash?: unknown; ask?: unknown; request_id?: unknown; answer_mode?: unknown; people?: unknown; reviewers?: unknown; decision_rule?: unknown }>(request);
   const title = text(b.title, "title", 160)!;
   const answerMode = answerModeOf(b.answer_mode) ?? "signed_in";
   // Personal links open the page for anyone who holds one, so the page is in link mode.
@@ -702,6 +772,8 @@ async function createCase(env: Env, request: Request): Promise<Response> {
   const emails = Array.isArray(b.emails) ? b.emails : [];
   if (mode === "emails" && emails.length === 0) throw new HttpError(400, "List at least one email");
   const list = emailList(emails);
+  const reviewers = reviewersOf(b.reviewers, answerMode, mode, list, people);
+  const rule = ruleOf(b.decision_rule) ?? "all";
 
   // A retried share (the answer was lost) sends the same request_id and gets the same case back.
   const requestId = text(b.request_id, "request_id", 64, false);
@@ -720,7 +792,7 @@ async function createCase(env: Env, request: Request): Promise<Response> {
   const repo = await store.createRepo(id);
   try {
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO cases (id, title, mode, owner_key_hash, repo, created_at, ask, request_id, owner_user_id, device_label, answer_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(
+      env.DB.prepare("INSERT INTO cases (id, title, mode, owner_key_hash, repo, created_at, ask, request_id, owner_user_id, device_label, answer_mode, decision_rule) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(
         id,
         title,
         mode,
@@ -732,7 +804,9 @@ async function createCase(env: Env, request: Request): Promise<Response> {
         owner.id,
         owner.label,
         answerMode,
+        rule,
       ),
+      ...reviewers.map((r) => env.DB.prepare("INSERT INTO case_reviewers (case_id, key, name) VALUES (?, ?, ?)").bind(id, r.key, r.name)),
       ...[...new Set(list)].map((e) => env.DB.prepare("INSERT INTO case_emails (case_id, email) VALUES (?, ?)").bind(id, e)),
     ]);
   } catch (e) {
@@ -846,7 +920,10 @@ async function state(env: Env, request: Request, c: CaseRow): Promise<Response> 
     .bind(c.id)
     .all<Record<string, unknown>>();
   const answers = await env.DB.prepare("SELECT * FROM answers WHERE case_id = ? ORDER BY created_at, id").bind(c.id).all<Record<string, unknown>>();
-  const canAnswer = (c.status ?? "open") === "open" && !!parseAsk(c.ask) && (await mayAnswer(env, c, v));
+  const review = await reviewOf(env, c.id, c.decision_rule);
+  // A reviewer who picked has no second pick: the answer stays as it is.
+  const picked = !!v && !!review?.reviewers.some((r) => r.key === viewerKey(v) && r.pick);
+  const canAnswer = (c.status ?? "open") === "open" && !!parseAsk(c.ask) && !picked && (await mayAnswer(env, c, v));
   return json({
     id: c.id,
     title: c.title,
@@ -857,6 +934,8 @@ async function state(env: Env, request: Request, c: CaseRow): Promise<Response> 
     comments_closed: !!c.comments_closed,
     viewer: v ? { kind: v.kind, name: v.name, email: v.email, signed_in: v.signedIn, personal: v.personal === true, can_answer: canAnswer } : null,
     answer_mode: c.answer_mode ?? "signed_in",
+    // WAG-426: who must review, the rule and the picks. The picks are in `answers` too.
+    review: review ? { rule: review.rule, state: review.state, viewer_decides: !!v && review.reviewers.some((r) => r.key === viewerKey(v)), reviewers: review.reviewers.map((r) => ({ name: r.name, picked: r.pick !== null })) } : null,
     answers: answers.results.map((row) => publicAnswer(row, owner)),
     rounds: withSrc,
     comments: comments.results.map((row) => {

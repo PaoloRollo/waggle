@@ -1546,6 +1546,19 @@ CREATE INDEX IF NOT EXISTS idx_relay_answers_reply ON relay_answers(reply_id);`)
       }
     },
   },
+  {
+    version: 60,
+    // Reviewers and the decision rule of a share (WAG-426). reviewers_json = the people marked "Must review" (lower-case
+    // emails or names). decision_rule = "all" or "any" for two or more of them. review_json = the last verdict the relay
+    // sent (rule, state, each pick), so the app can show it. Additive: an older daemon ignores the columns.
+    sql: "",
+    up: (db) => {
+      const cols = db.query("PRAGMA table_info(relay_shares)").all() as { name: string }[];
+      if (!cols.some((c) => c.name === "reviewers_json")) db.exec("ALTER TABLE relay_shares ADD COLUMN reviewers_json TEXT NOT NULL DEFAULT '[]'");
+      if (!cols.some((c) => c.name === "decision_rule")) db.exec("ALTER TABLE relay_shares ADD COLUMN decision_rule TEXT NOT NULL DEFAULT 'all'");
+      if (!cols.some((c) => c.name === "review_json")) db.exec("ALTER TABLE relay_shares ADD COLUMN review_json TEXT");
+    },
+  },
 ];
 
 export function migrate(db: Database): void {

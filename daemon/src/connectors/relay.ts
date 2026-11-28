@@ -143,6 +143,19 @@ const RelayAnswer = z.object({
   author_email: z.string().nullable().optional(),
   created_at: z.number(),
 });
+// WAG-426: the verdict of the rule. The relay checks who answered, the daemon wakes the agent only on "met".
+const RelayReview = z.object({
+  rule: z.enum(["all", "any"]),
+  state: z.enum(["none", "pending", "met", "disagree"]),
+  reviewers: z.array(
+    z.object({
+      key: z.string(),
+      name: z.string(),
+      pick: z.object({ answer_id: z.string(), option: z.string().nullable().optional(), body: z.string().nullable().optional(), created_at: z.number() }).nullable(),
+    }),
+  ),
+  deciding_answer_id: z.string().nullable().optional(),
+});
 const RelayResolved = z.object({ id: z.string(), resolved_at: z.number(), resolved_by: z.string().nullable().optional() });
 const RelayCaseInfo = z.object({ comments_closed: z.boolean().optional() });
 
@@ -237,6 +250,7 @@ function unavailableState(): SharingState {
     share: null,
     comments: [],
     answers: [],
+    review: { state: "none", rule: "all", reviewers: [] },
     error: null,
     skipped: [],
     invites: { sent: 0, failed: 0, limited: 0 },
@@ -365,7 +379,7 @@ export class RelaySharing {
       enabled: this.enabled(),
       shared_count: this.sharedCount(),
       share: share
-        ? { url: share.url, mode: share.mode, emails: share.emails, answer_mode: share.answer_mode, links: this.linksOf(share.relay_id), stoppable: this.opts.secrets.get(secretName(share.relay_id)) !== null || this.signedIn() }
+        ? { url: share.url, mode: share.mode, emails: share.emails, answer_mode: share.answer_mode, links: this.linksOf(share.relay_id), reviewers: share.reviewers, decision_rule: share.decision_rule, stoppable: this.opts.secrets.get(secretName(share.relay_id)) !== null || this.signedIn() }
         : null,
       // The comments stay after Stop sharing: they were fetched, the owner and the agent read them.
       comments: caseId ? this.opts.store.relayComments(caseId).map(({ agent_seen: _seen, ...c }) => c) : [],
@@ -381,6 +395,7 @@ export class RelaySharing {
             decided: a.reply_id !== null,
           }))
         : [],
+      review: reviewState(share),
       error: caseId ? (this.errors.get(caseId) ?? null) : null,
       skipped: caseId ? this.opts.store.relaySkipped(caseId) : [],
       invites: (caseId ? this.invites.get(caseId) : undefined) ?? { sent: 0, failed: 0, limited: 0 },
@@ -591,7 +606,7 @@ export class RelaySharing {
 
   // --- the operator's actions ---
 
-  async share(caseId: string, mode: SharingMode, emails: string[] = [], answer: { answer_mode?: SharingAnswerMode; people?: string[] } = {}): Promise<SharingState> {
+  async share(caseId: string, mode: SharingMode, emails: string[] = [], answer: AnswerChoices = {}): Promise<SharingState> {
     this.requireOn();
     const device = this.deviceToken();
     if (!device) throw new RelayError(SIGN_IN_FIRST);
@@ -605,11 +620,13 @@ export class RelaySharing {
     for (const e of list) if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new RelayError(`${e} is not an email address.`);
     const answerMode = answer.answer_mode ?? "signed_in";
     const people = answerPeople(answerMode, mode, answer.people);
+    const reviewers = reviewerList(answer.reviewers, answerMode, mode, list, people);
+    const rule = answer.decision_rule ?? "all";
     if (this.busy.has(caseId)) return this.state(caseId);
     this.busy.add(caseId);
     try {
       // A retry with other choices (mode, emails, who answers) is a new share, not the lost one.
-      const sig = `${mode}:${list.join(",")}:${answerMode}:${people.join(",")}`;
+      const sig = `${mode}:${list.join(",")}:${answerMode}:${people.join(",")}:${reviewers.join(",")}:${rule}`;
       const old = this.pendingShares.get(caseId);
       const attempt = old?.sig === sig ? old : { requestId: randomBytes(16).toString("hex"), key: randomBytes(32).toString("base64url"), sig };
       this.pendingShares.set(caseId, attempt);
@@ -620,7 +637,7 @@ export class RelaySharing {
         key: device,
         device: true,
         scope: caseId,
-        body: { title: plainLine(c.title, 160) || "Waggle case", mode, emails: mode === "emails" ? list : [], owner_key_hash: hash, request_id: requestId, ...(answerMode === "personal_link" ? { answer_mode: answerMode, people } : {}), ...askField(c) },
+        body: { title: plainLine(c.title, 160) || "Waggle case", mode, emails: mode === "emails" ? list : [], owner_key_hash: hash, request_id: requestId, ...(answerMode === "personal_link" ? { answer_mode: answerMode, people } : {}), ...(reviewers.length > 0 ? { reviewers, decision_rule: rule } : {}), ...askField(c) },
       });
       this.pendingShares.delete(caseId);
       try {
@@ -630,7 +647,7 @@ export class RelaySharing {
         await this.call(`/api/cases/${made.id}`, { method: "DELETE", key, scope: caseId }).catch(() => {});
         throw new RelayError("Waggle could not save the sharing key on this Mac.");
       }
-      store.saveRelayShare({ case_id: caseId, relay_id: made.id, url: made.url, mode, emails: mode === "emails" ? list : [], ask_sig: askSig(c), answer_mode: answerMode });
+      store.saveRelayShare({ case_id: caseId, relay_id: made.id, url: made.url, mode, emails: mode === "emails" ? list : [], ask_sig: askSig(c), answer_mode: answerMode, reviewers, decision_rule: rule });
       this.keepLinks(made.id, made.links);
       this.errors.delete(caseId);
       this.retryAt.delete(caseId);
@@ -686,7 +703,7 @@ export class RelaySharing {
     return device ? { token: device, device: true } : null;
   }
 
-  async update(caseId: string, mode: SharingMode, emails: string[] = [], answer: { answer_mode?: SharingAnswerMode; people?: string[] } = {}): Promise<SharingState> {
+  async update(caseId: string, mode: SharingMode, emails: string[] = [], answer: AnswerChoices = {}): Promise<SharingState> {
     this.requireOn();
     const share = this.opts.store.getRelayShare(caseId);
     if (!share) throw new RelayError("That case is not shared.");
@@ -700,17 +717,21 @@ export class RelaySharing {
     const answerMode = answer.answer_mode ?? share.answer_mode;
     // Names are needed when the owner switches to personal links, or sends new names. Old links stay as they are.
     const people = answerPeople(answerMode, mode, answer.people, answerMode === share.answer_mode);
+    // WAG-426: the reviewers stay on the list of people. Without new reviewers, the old ones that are still on the list stay.
+    const known = [...new Set([...people, ...this.linksOf(share.relay_id).map((l) => l.name)])];
+    const reviewers = reviewerList(answer.reviewers ?? share.reviewers, answerMode, mode, sent, known, answer.reviewers === undefined);
+    const sendReviewers = answer.reviewers !== undefined || reviewers.length !== share.reviewers.length;
     try {
       const res = await this.call<{ mode?: string; emails?: string[]; invites?: unknown; answer_mode?: string; links?: unknown }>(`/api/cases/${share.relay_id}`, {
         method: "PATCH",
         key: auth.token,
         device: auth.device,
         scope: caseId,
-        body: { mode, emails: sent, ...(answer.answer_mode !== undefined ? { answer_mode: answerMode } : {}), ...(answerMode === "personal_link" && people.length > 0 ? { people } : {}) },
+        body: { mode, emails: sent, ...(answer.answer_mode !== undefined ? { answer_mode: answerMode } : {}), ...(answerMode === "personal_link" && people.length > 0 ? { people } : {}), ...(sendReviewers ? { reviewers } : {}), ...(answer.decision_rule !== undefined ? { decision_rule: answer.decision_rule } : {}) },
       });
       const gotEmails = Array.isArray(res.emails) ? res.emails.filter((e): e is string => typeof e === "string") : sent;
       for (const id of this.opts.store.relayShareCases(share.relay_id)) {
-        this.opts.store.updateRelayShare(id, res.mode === "emails" || res.mode === "link" ? res.mode : mode, gotEmails, res.answer_mode === "personal_link" || res.answer_mode === "signed_in" ? res.answer_mode : answerMode);
+        this.opts.store.updateRelayShare(id, res.mode === "emails" || res.mode === "link" ? res.mode : mode, gotEmails, res.answer_mode === "personal_link" || res.answer_mode === "signed_in" ? res.answer_mode : answerMode, { reviewers, ...(answer.decision_rule !== undefined ? { decision_rule: answer.decision_rule } : {}) });
       }
       if (answerMode === "signed_in") this.forgetLinks(share.relay_id);
       else this.keepLinks(share.relay_id, res.links);
@@ -911,7 +932,7 @@ export class RelaySharing {
     const key = this.ownerToken(share.relay_id);
     if (!key) return;
     try {
-      const data = await this.call<{ comments?: unknown[]; resolved?: unknown[]; answers?: unknown[]; case?: unknown }>(
+      const data = await this.call<{ comments?: unknown[]; resolved?: unknown[]; answers?: unknown[]; case?: unknown; review?: unknown }>(
         `/api/cases/${share.relay_id}/comments?since=${share.since}&after=${encodeURIComponent(share.since_id)}`,
         { key: key.token, device: key.device, scope: caseId },
       );
@@ -926,7 +947,11 @@ export class RelaySharing {
         const r = RelayAnswer.safeParse(a);
         return r.success ? [{ ...r.data, option: r.data.option ?? null, body: r.data.body ?? null, items: (r.data.items ?? []).map((i) => ({ item_id: i.item_id, option: i.option ?? null, body: i.body ?? null })), author_email: r.data.author_email ?? null }] : [];
       });
-      const answered = this.opts.store.addRelayAnswers(caseId, answers, share.root_case_id === null);
+      // WAG-426: the verdict of the rule. Without one (no reviewer, or an older relay) the first answer decides.
+      const verdict = RelayReview.safeParse(data.review);
+      const review = verdict.success ? { ...verdict.data, deciding_answer_id: verdict.data.deciding_answer_id ?? null, reviewers: verdict.data.reviewers.map((r) => ({ ...r, pick: r.pick ? { ...r.pick, option: r.pick.option ?? null, body: r.pick.body ?? null } : null })) } : null;
+      const answered = this.opts.store.addRelayAnswers(caseId, answers, share.root_case_id === null, share.reviewers.length > 0 ? review : null);
+      const reviewChanged = review !== null && share.reviewers.length > 0 && this.opts.store.setRelayReview(caseId, review);
       // The state of the resolved threads comes with every answer, so a resolve made on the page arrives too.
       const resolved = (data.resolved ?? []).flatMap((r) => {
         const x = RelayResolved.safeParse(r);
@@ -949,7 +974,7 @@ export class RelaySharing {
       }
       if (at !== share.since || id !== share.since_id) this.opts.store.setRelayCursor(caseId, at, id);
       this.errors.delete(caseId);
-      if (added > 0 || changed || answered > 0) this.opts.store.recordEvent("case.updated", { case_id: caseId });
+      if (added > 0 || changed || answered > 0 || reviewChanged) this.opts.store.recordEvent("case.updated", { case_id: caseId });
       if (team > 0) {
         this.touched.set(caseId, this.now());
         this.opts.store.recordEvent("comment.added", { case_id: caseId });
@@ -1292,6 +1317,46 @@ export class RelaySharing {
     this.retryAt.delete(o.scope);
     return (await res.json().catch(() => ({}))) as T;
   }
+}
+
+// WAG-426: what the app sends for who answers, besides the mode and the emails.
+interface AnswerChoices {
+  answer_mode?: SharingAnswerMode;
+  people?: string[];
+  reviewers?: string[];
+  decision_rule?: "all" | "any";
+}
+
+// The people marked "Must review", in lower case. Each one is on the list of people: an email of the list, or a name with
+// a personal link. With sign-in and an open link there is no list: any email is fine. `quiet` drops what is not on the
+// list (the list changed) instead of failing.
+function reviewerList(reviewers: string[] | undefined, answerMode: SharingAnswerMode, mode: SharingMode, emails: string[], people: string[], quiet = false): string[] {
+  const out: string[] = [];
+  for (const raw of reviewers ?? []) {
+    const r = raw.trim().toLowerCase();
+    if (r === "" || out.includes(r)) continue;
+    const ok = answerMode === "personal_link" ? people.some((p) => p.toLowerCase() === r) : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r) && (mode !== "emails" || emails.includes(r));
+    if (!ok) {
+      if (quiet) continue;
+      throw new RelayError(`${raw} is not on the list of people, so they cannot be a reviewer.`);
+    }
+    out.push(r);
+  }
+  return out;
+}
+
+// What the app shows for the rule: the state and each reviewer's pick. Before the first verdict every reviewer is waiting.
+function reviewState(share: RelayShare | null): SharingState["review"] {
+  if (!share || share.reviewers.length === 0) return { state: "none", rule: share?.decision_rule ?? "all", reviewers: [] };
+  const v = share.review;
+  return {
+    state: v?.state ?? "pending",
+    rule: share.decision_rule,
+    reviewers: share.reviewers.map((key) => {
+      const r = v?.reviewers.find((x) => x.key === key);
+      return { key, name: r?.name ?? (key.includes("@") ? key.split("@")[0]! : key), option: r?.pick?.option ?? null, body: r?.pick?.body ?? null, picked_at: r?.pick ? new Date(r.pick.created_at).toISOString() : null };
+    }),
+  };
 }
 
 // The names that get a personal link. Only the "personal_link" answer mode, and only mode "link", takes names.

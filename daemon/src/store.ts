@@ -3025,13 +3025,13 @@ export class Store {
     return (this.db.query(`SELECT * FROM relay_shares ORDER BY created_at`).all() as RelayShareRow[]).map(rowToRelayShare);
   }
 
-  saveRelayShare(share: Pick<RelayShare, "case_id" | "relay_id" | "url" | "mode" | "emails"> & Partial<Pick<RelayShare, "root_case_id" | "ask_sig" | "answer_mode">>): void {
+  saveRelayShare(share: Pick<RelayShare, "case_id" | "relay_id" | "url" | "mode" | "emails"> & Partial<Pick<RelayShare, "root_case_id" | "ask_sig" | "answer_mode" | "reviewers" | "decision_rule">>): void {
     this.db
       .query(
-        `INSERT OR REPLACE INTO relay_shares (case_id, relay_id, url, mode, emails_json, since, since_id, created_at, root_case_id, ask_sig, answer_mode)
-         VALUES (?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO relay_shares (case_id, relay_id, url, mode, emails_json, since, since_id, created_at, root_case_id, ask_sig, answer_mode, reviewers_json, decision_rule)
+         VALUES (?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?, ?, ?)`,
       )
-      .run(share.case_id, share.relay_id, share.url, share.mode, JSON.stringify(share.emails), new Date().toISOString(), share.root_case_id ?? null, share.ask_sig ?? null, share.answer_mode ?? "signed_in");
+      .run(share.case_id, share.relay_id, share.url, share.mode, JSON.stringify(share.emails), new Date().toISOString(), share.root_case_id ?? null, share.ask_sig ?? null, share.answer_mode ?? "signed_in", JSON.stringify(share.reviewers ?? []), share.decision_rule ?? "all");
   }
 
   // What was last sent to the relay for a case, so a change is noticed (the ask) and a retry is not a repeat (the outcome).
@@ -3079,17 +3079,36 @@ export class Store {
     })();
   }
 
-  updateRelayShare(caseId: string, mode: "link" | "emails", emails: string[], answerMode?: "signed_in" | "personal_link"): void {
+  updateRelayShare(caseId: string, mode: "link" | "emails", emails: string[], answerMode?: "signed_in" | "personal_link", review?: { reviewers: string[]; decision_rule?: "all" | "any" }): void {
+    if (review) {
+      this.db.query(`UPDATE relay_shares SET reviewers_json = ? WHERE case_id = ?`).run(JSON.stringify(review.reviewers), caseId);
+      if (review.decision_rule) this.db.query(`UPDATE relay_shares SET decision_rule = ? WHERE case_id = ?`).run(review.decision_rule, caseId);
+      // The old verdict was for the old reviewers or rule. The next fetch brings the new one.
+      this.db.query(`UPDATE relay_shares SET review_json = NULL WHERE case_id = ?`).run(caseId);
+    }
     this.db.query(`UPDATE relay_shares SET mode = ?, emails_json = ? WHERE case_id = ?`).run(mode, JSON.stringify(emails), caseId);
     if (answerMode !== undefined) this.db.query(`UPDATE relay_shares SET answer_mode = ? WHERE case_id = ?`).run(answerMode, caseId);
   }
 
   // --- answers from the shared page (WAG-420) ---
 
+  // Keeps the verdict of the rule the relay sent. True when it changed.
+  setRelayReview(caseId: string, review: RelayReviewVerdict): boolean {
+    const json = JSON.stringify(review);
+    const row = this.db.query(`SELECT review_json FROM relay_shares WHERE case_id = ?`).get(caseId) as { review_json: string | null } | null;
+    if (!row || row.review_json === json) return false;
+    this.db.query(`UPDATE relay_shares SET review_json = ? WHERE case_id = ?`).run(json, caseId);
+    return true;
+  }
+
   // Keeps each answer once (by the relay's id). The first answer, while the case waits for the human, makes the
   // reply, with the same path an answer in the app takes: reply.state_changed wakes the agent. Every later answer is
   // only kept, with its name and time: it never changes the reply. Returns how many answers were new.
-  addRelayAnswers(caseId: string, answers: RelayAnswerInput[], isRoot = true): number {
+  //
+  // WAG-426: with reviewers the relay sends a verdict. Then only the deciding answer of a "met" verdict makes the
+  // reply. Before that, and after "disagree", every answer is kept and the case waits for the owner. Without a
+  // verdict (no reviewer, or an older relay) the first answer decides, as before.
+  addRelayAnswers(caseId: string, answers: RelayAnswerInput[], isRoot = true, review?: RelayReviewVerdict | null): number {
     if (answers.length === 0) return 0;
     const relayId = (this.db.query(`SELECT relay_id FROM relay_shares WHERE case_id = ?`).get(caseId) as { relay_id: string } | null)?.relay_id ?? null;
     let added = 0;
@@ -3105,13 +3124,17 @@ export class Store {
             .get(relayId, a.round_seq, caseId) !== null;
         if (other || !isRoot) continue;
       }
-      if (this.db.query(`SELECT 1 FROM relay_answers WHERE id = ?`).get(a.id) !== null) continue;
-      added += 1;
+      const gated = review != null && review.state !== "none";
+      const known = this.db.query(`SELECT reply_id FROM relay_answers WHERE id = ?`).get(a.id) as { reply_id: string | null } | null;
+      // An answer kept earlier can become the deciding one when the verdict turns to "met": it makes the reply then.
+      if (known !== null && !(gated && review.state === "met" && review.deciding_answer_id === a.id && known.reply_id === null)) continue;
+      if (known === null) added += 1;
       const itemList = a.items ?? [];
       const detail = this.getCase(caseId);
       const items = detail?.case.items ?? [];
       // A page answer for several items is shown in the app as one line per item.
       const summary = itemList.length > 0 ? itemList.map((i) => `${items.find((x) => x.id === i.item_id)?.question ?? i.item_id}: ${[i.option ?? "", i.body ?? ""].filter((t) => t !== "").join(". ")}`).join("; ") : null;
+      if (known === null)
       this.db
         .query(
           `INSERT INTO relay_answers (id, case_id, reply_id, round_seq, author_name, author_kind, author_email, option_title, body, items_json, created_ms)
@@ -3119,6 +3142,7 @@ export class Store {
         )
         .run(a.id, caseId, a.round_seq, a.author_name, a.author_kind, a.author_email, itemList.length > 0 ? null : a.option, summary ?? a.body, itemList.length > 0 ? JSON.stringify(itemList) : null, a.created_at);
       if (!detail || detail.case.status !== "needs_you") continue;
+      if (gated && !(review.state === "met" && review.deciding_answer_id === a.id)) continue;
       // The first answer decides: once it makes a reply the case no longer waits, so a later one is only kept.
       let content: Partial<CreateReplyInput>;
       if (itemList.length > 0) {
@@ -3140,6 +3164,15 @@ export class Store {
         // An option the case no longer offers is kept as words, so the agent still reads what the person meant.
         const text = [option === undefined && a.option ? a.option : "", a.body ?? ""].filter((t) => t.trim() !== "").join(": ");
         content = { ...(option !== undefined ? { choice: option.id } : {}), ...(text !== "" ? { message: text } : {}) };
+      }
+      // WAG-426 (review fix): with several reviewers who agree, the agent reads every counted reviewer: name, pick and note.
+      if (gated && review.state === "met") {
+        const counted = review.reviewers.flatMap((r) => (r.pick ? [r.pick.answer_id] : []));
+        if (counted.length > 1) {
+          const rows = counted.flatMap((id) => (this.db.query(`SELECT author_name, option_title, body FROM relay_answers WHERE id = ?`).get(id) as { author_name: string; option_title: string | null; body: string | null } | null) ?? []);
+          const lines = rows.map((r) => `${r.author_name}: ${[r.option_title ?? "", r.body ?? ""].filter((t) => t.trim() !== "").join(". ") || "(no reply)"}`);
+          content = { ...content, message: `Every reviewer agreed. ${lines.join("; ")}` };
+        }
       }
       try {
         const reply = this.submitReply(caseId, {
@@ -3830,6 +3863,18 @@ export interface RelayShare {
   outcome_sig: string | null;
   // The owner closed the comments of the page.
   comments_closed: boolean;
+  // WAG-426: the people marked "Must review" (lower-case emails or names), the rule, and the last verdict the relay sent.
+  reviewers: string[];
+  decision_rule: "all" | "any";
+  review: RelayReviewVerdict | null;
+}
+
+// The verdict of the rule for a share, as the relay says it. The daemon follows it: the agent wakes only on "met".
+export interface RelayReviewVerdict {
+  rule: "all" | "any";
+  state: "none" | "pending" | "met" | "disagree";
+  reviewers: { key: string; name: string; pick: { answer_id: string; option: string | null; body: string | null; created_at: number } | null }[];
+  deciding_answer_id: string | null;
 }
 
 interface RelayShareRow {
@@ -3846,6 +3891,9 @@ interface RelayShareRow {
   ask_sig: string | null;
   outcome_sig: string | null;
   comments_closed: number;
+  reviewers_json: string;
+  decision_rule: "all" | "any";
+  review_json: string | null;
 }
 
 export interface RelayAnswerInput {
@@ -3927,6 +3975,9 @@ function rowToRelayShare(row: RelayShareRow): RelayShare {
     ask_sig: row.ask_sig,
     outcome_sig: row.outcome_sig,
     comments_closed: row.comments_closed === 1,
+    reviewers: JSON.parse(row.reviewers_json ?? "[]") as string[],
+    decision_rule: row.decision_rule ?? "all",
+    review: row.review_json ? (JSON.parse(row.review_json) as RelayReviewVerdict) : null,
   };
 }
 

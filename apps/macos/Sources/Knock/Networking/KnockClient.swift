@@ -713,11 +713,14 @@ extension KnockClient {
     }
 
     func sharingStart(
-        caseId: String, mode: SharingMode, emails: [String], answerMode: SharingAnswerMode? = nil, people: [String]? = nil
+        caseId: String, mode: SharingMode, emails: [String], answerMode: SharingAnswerMode? = nil, people: [String]? = nil,
+        reviewers: [String]? = nil, decisionRule: DecisionRule? = nil
     ) async throws -> SharingState {
         try await call(
             "sharing.start",
-            params: SharingStartParams(caseId: caseId, mode: mode, emails: emails, answerMode: answerMode, people: people),
+            params: SharingStartParams(
+                caseId: caseId, mode: mode, emails: emails, answerMode: answerMode, people: people, reviewers: reviewers,
+                decisionRule: decisionRule),
             timeout: .seconds(60))
     }
 
@@ -727,11 +730,14 @@ extension KnockClient {
 
     /// Uploads rounds that are not up yet and fetches the team's new comments.
     func sharingUpdate(
-        caseId: String, mode: SharingMode, emails: [String]?, answerMode: SharingAnswerMode? = nil, people: [String]? = nil
+        caseId: String, mode: SharingMode, emails: [String]?, answerMode: SharingAnswerMode? = nil, people: [String]? = nil,
+        reviewers: [String]? = nil, decisionRule: DecisionRule? = nil
     ) async throws -> SharingState {
         try await call(
             "sharing.update",
-            params: SharingUpdateParams(caseId: caseId, mode: mode, emails: emails, answerMode: answerMode, people: people),
+            params: SharingUpdateParams(
+                caseId: caseId, mode: mode, emails: emails, answerMode: answerMode, people: people, reviewers: reviewers,
+                decisionRule: decisionRule),
             timeout: .seconds(60))
     }
 

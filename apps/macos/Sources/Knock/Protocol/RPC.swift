@@ -754,6 +754,37 @@ enum SharingAnswerMode: String, Codable, Sendable {
     case personalLink = "personal_link"
 }
 
+/// WAG-426: how the reviewers decide. "all" waits for every reviewer to pick the same, "any" takes the first reviewer pick.
+enum DecisionRule: String, Codable, Sendable {
+    case all
+    case any
+}
+
+/// WAG-426: the state of the rule for one share, as the relay says it. `none` = no one must review: the first pick decides.
+struct ShareReview: Codable, Equatable, Sendable {
+    enum State: String, Codable, Sendable { case none, pending, met, disagree }
+
+    struct Pick: Codable, Equatable, Sendable {
+        let name: String
+        let option: String?
+        let body: String?
+        let pickedAt: String?
+        /// The full key of the person (the email, or the link name), lower case. An older daemon sends none.
+        var key: String? = nil
+
+        private enum CodingKeys: String, CodingKey {
+            case name, option, body, key
+            case pickedAt = "picked_at"
+        }
+    }
+
+    let state: State
+    let rule: DecisionRule
+    let reviewers: [Pick]
+
+    static let none = ShareReview(state: .none, rule: .all, reviewers: [])
+}
+
 /// One personal link: the name and the page address for that person (WAG-420).
 struct PersonLink: Codable, Equatable, Sendable {
     let name: String
@@ -770,11 +801,17 @@ struct CaseShare: Codable, Equatable, Sendable {
     let answerMode: SharingAnswerMode
     /// The personal links this Mac holds. The daemon keeps them in the Keychain, so a restart keeps them.
     let links: [PersonLink]
+    /// WAG-426: the people marked "Must review" (lower case) and the rule for two or more. An older daemon sends none.
+    let reviewers: [String]
+    let decisionRule: DecisionRule
 
     init(
         url: String, mode: SharingMode, emails: [String], stoppable: Bool = true,
-        answerMode: SharingAnswerMode = .signedIn, links: [PersonLink] = []
+        answerMode: SharingAnswerMode = .signedIn, links: [PersonLink] = [],
+        reviewers: [String] = [], decisionRule: DecisionRule = .all
     ) {
+        self.reviewers = reviewers
+        self.decisionRule = decisionRule
         self.url = url
         self.mode = mode
         self.emails = emails
@@ -791,11 +828,14 @@ struct CaseShare: Codable, Equatable, Sendable {
         stoppable = try c.decodeIfPresent(Bool.self, forKey: .stoppable) ?? true
         answerMode = try c.decodeIfPresent(SharingAnswerMode.self, forKey: .answerMode) ?? .signedIn
         links = try c.decodeIfPresent([PersonLink].self, forKey: .links) ?? []
+        reviewers = try c.decodeIfPresent([String].self, forKey: .reviewers) ?? []
+        decisionRule = try c.decodeIfPresent(DecisionRule.self, forKey: .decisionRule) ?? .all
     }
 
     private enum CodingKeys: String, CodingKey {
-        case url, mode, emails, stoppable, links
+        case url, mode, emails, stoppable, links, reviewers
         case answerMode = "answer_mode"
+        case decisionRule = "decision_rule"
     }
 }
 
@@ -887,11 +927,14 @@ struct SharingUpdateParams: Encodable, Sendable {
     let emails: [String]?
     let answerMode: SharingAnswerMode?
     let people: [String]?
+    var reviewers: [String]? = nil
+    var decisionRule: DecisionRule? = nil
 
     private enum CodingKeys: String, CodingKey {
         case caseId = "case_id"
         case answerMode = "answer_mode"
-        case mode, emails, people
+        case decisionRule = "decision_rule"
+        case mode, emails, people, reviewers
     }
 }
 
@@ -937,13 +980,16 @@ struct SharingState: Codable, Equatable, Sendable {
     let sharedBefore: Bool
     /// The late team comments of a decided case (WAG-401). An older daemon sends none: that reads as zero.
     let lateComments: LateComments
+    /// WAG-426: the rule and each reviewer's pick. An older daemon sends none: that reads as no reviewer.
+    let review: ShareReview
 
     init(
         enabled: Bool, sharedCount: Int, share: CaseShare?, comments: [SharedComment], error: String?,
         skipped: [SkippedRound] = [], invites: InviteCounts = .none, account: AccountState = AccountState(signedIn: true),
         commentsClosed: Bool = false, sharedBefore: Bool = false, lateComments: LateComments = .none,
-        available: Bool = true
+        available: Bool = true, review: ShareReview = .none
     ) {
+        self.review = review
         self.available = available
         self.lateComments = lateComments
         self.commentsClosed = commentsClosed
@@ -972,12 +1018,13 @@ struct SharingState: Codable, Equatable, Sendable {
         commentsClosed = try c.decodeIfPresent(Bool.self, forKey: .commentsClosed) ?? false
         sharedBefore = try c.decodeIfPresent(Bool.self, forKey: .sharedBefore) ?? false
         lateComments = try c.decodeIfPresent(LateComments.self, forKey: .lateComments) ?? .none
+        review = try c.decodeIfPresent(ShareReview.self, forKey: .review) ?? .none
     }
 
     static let off = SharingState(enabled: false, sharedCount: 0, share: nil, comments: [], error: nil)
 
     private enum CodingKeys: String, CodingKey {
-        case available, enabled, share, comments, error, skipped, invites, account
+        case available, enabled, share, comments, error, skipped, invites, account, review
         case sharedCount = "shared_count"
         case commentsClosed = "comments_closed"
         case sharedBefore = "shared_before"
@@ -1001,11 +1048,14 @@ struct SharingStartParams: Encodable, Sendable {
     let emails: [String]
     let answerMode: SharingAnswerMode?
     let people: [String]?
+    var reviewers: [String]? = nil
+    var decisionRule: DecisionRule? = nil
 
     private enum CodingKeys: String, CodingKey {
         case caseId = "case_id"
         case answerMode = "answer_mode"
-        case mode, emails, people
+        case decisionRule = "decision_rule"
+        case mode, emails, people, reviewers
     }
 }
 
