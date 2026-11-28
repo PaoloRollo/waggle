@@ -674,11 +674,17 @@ async function patchCase(env: Env, request: Request, c: CaseRow): Promise<Respon
   if (removed.length > 0) {
     if ((answerMode ?? c.answer_mode ?? "signed_in") !== "personal_link") throw new HttpError(400, "Only a case with personal links has a link to cancel");
     if (peopleOf(b.people).some((n) => removed.includes(n.toLowerCase()))) throw new HttpError(400, "A person cannot get a link and lose it in one change");
-    const marks = removed.map(() => "?").join(", ");
-    statements.push(
-      env.DB.prepare(`DELETE FROM person_links WHERE case_id = ? AND lower(name) IN (${marks})`).bind(c.id, ...removed),
-      env.DB.prepare(`DELETE FROM sessions WHERE case_id = ? AND person = 1 AND lower(name) IN (${marks})`).bind(c.id, ...removed),
-    );
+    // SQLite lower() changes ASCII letters only ("Émile" stays "Émile"), so match the stored names in JavaScript
+    // and delete by the exact stored name (WAG-428 review).
+    const stored = (await env.DB.prepare("SELECT name FROM person_links WHERE case_id = ? UNION SELECT name FROM sessions WHERE case_id = ? AND person = 1").bind(c.id, c.id).all<{ name: string }>()).results.map((r) => r.name);
+    const exact = stored.filter((n) => removed.includes(n.toLowerCase()));
+    if (exact.length > 0) {
+      const marks = exact.map(() => "?").join(", ");
+      statements.push(
+        env.DB.prepare(`DELETE FROM person_links WHERE case_id = ? AND name IN (${marks})`).bind(c.id, ...exact),
+        env.DB.prepare(`DELETE FROM sessions WHERE case_id = ? AND person = 1 AND name IN (${marks})`).bind(c.id, ...exact),
+      );
+    }
     reply = { ...reply, removed_people: removed };
   }
   let finalEmails: string[] | null = null;

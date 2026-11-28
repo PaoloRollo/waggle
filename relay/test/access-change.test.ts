@@ -63,6 +63,15 @@ describe("cancel one personal link", () => {
     expect((await answer(c, marcel, "Waggle")).status).toBe(201);
   });
 
+  it("a name with an accented capital letter is cancelled too (SQLite lower() is ASCII only)", async () => {
+    const c = await newCase({ people: ["Émile", "Bob"] });
+    const url = c.links.find((l) => l.name === "Émile")!.url;
+    const emile = await open(url);
+    expect((await patch(c, { remove_people: ["émile"] })).status).toBe(200);
+    expect((await call(url.slice(APP.length), { headers: { origin: APP } })).status).toBe(410);
+    expect([401, 403, 404]).toContain((await answer(c, emile, "Waggle")).status);
+  });
+
   it("a name that has no link is ignored, and a person cannot get a link and lose it in one change", async () => {
     const c = await newCase({});
     expect((await patch(c, { remove_people: ["Nobody"] })).status).toBe(200);
