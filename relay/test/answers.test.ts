@@ -32,7 +32,7 @@ async function newCase(over: Record<string, unknown> = {}) {
   const round = await call(`/api/cases/${c.id}/rounds`, {
     method: "POST",
     headers: auth,
-    body: JSON.stringify({ entry: "index.html", files: [{ path: "index.html", body_base64: btoa("<p>Hi</p>") }], ask: ASK }),
+    body: JSON.stringify({ entry: "index.html", files: [{ path: "index.html", body_base64: btoa("<p>Hi</p>") }], ask: over.ask ?? ASK }),
   });
   expect(round.status).toBe(201);
   return { ...c, key, me, auth };
@@ -46,7 +46,7 @@ async function openPersonalLink(url: string): Promise<string> {
 
 const answer = (id: string, cookie: string, b: Record<string, unknown>) => call(`/api/cases/${id}/answers`, { method: "POST", headers: page(cookie), body: JSON.stringify(b) });
 const owned = async (c: { id: string; auth: Record<string, string> }) =>
-  (await (await call(`/api/cases/${c.id}/comments`, { headers: c.auth })).json()) as { answers: { id: string; option: string | null; body: string | null; author_kind: string; author_name: string; created_at: number }[] };
+  (await (await call(`/api/cases/${c.id}/comments`, { headers: c.auth })).json()) as { answers: { id: string; option: string | null; body: string | null; author_kind: string; author_name: string; created_at: number; items?: { item_id: string; option: string | null; body: string | null }[] | null }[] };
 
 describe("answers on the page", () => {
   it("a personal link lets a guest pick an option, and the Mac fetches it with the name", async () => {
@@ -150,6 +150,34 @@ describe("answers on the page", () => {
     expect((await answer(c.id, cookie, { body: "one more" })).status).toBe(429);
     cookie = await openPersonalLink(c.links![0].url);
     expect((await answer(c.id, cookie, { body: "again" })).status).toBe(429);
+  });
+
+  it("F3: a case with several items shows each item and takes one answer for all of them", async () => {
+    const MULTI = {
+      need: "Two decisions",
+      items: [
+        { id: "name", need: "Which name?", recommendation: "Pick Waggle", options: [{ title: "Waggle", label: "Waggle it is", recommended: true }, { title: "Knock", label: "Keep Knock" }] },
+        { id: "when", need: "When do we ship?", options: [{ title: "Monday", label: "Ship on Monday" }, { title: "Friday", label: "Ship on Friday" }] },
+      ],
+    };
+    const c = await newCase({ answer_mode: "personal_link", people: ["Ashiv"], ask: MULTI });
+    const cookie = await openPersonalLink(c.links![0].url);
+    const state = (await (await call(`/api/cases/${c.id}/state`, { headers: { cookie } })).json()) as { ask: { items: { id: string; need: string; recommendation?: string; options: { title: string }[] }[] } };
+    expect(state.ask.items.map((i) => i.id)).toEqual(["name", "when"]);
+    expect(state.ask.items[0]).toMatchObject({ need: "Which name?", recommendation: "Pick Waggle" });
+    expect(state.ask.items[1].options.map((o) => o.title)).toEqual(["Monday", "Friday"]);
+
+    // Every open item needs an answer, and an option must be one of that item's options.
+    expect((await answer(c.id, cookie, { option: "Waggle" })).status).toBe(400);
+    expect((await answer(c.id, cookie, { items: [{ item_id: "name", option: "Waggle" }] })).status).toBe(400);
+    expect((await answer(c.id, cookie, { items: [{ item_id: "name", option: "Monday" }, { item_id: "when", option: "Friday" }] })).status).toBe(400);
+    expect((await answer(c.id, cookie, { items: [{ item_id: "name", option: "Waggle" }, { item_id: "other", option: "Friday" }] })).status).toBe(400);
+
+    const ok = await answer(c.id, cookie, { items: [{ item_id: "name", option: "Waggle" }, { item_id: "when", body: "Friday, after QA" }] });
+    expect(ok.status).toBe(201);
+    const { answers } = await owned(c);
+    expect(answers).toHaveLength(1);
+    expect(answers[0].items).toEqual([{ item_id: "name", option: "Waggle", body: null }, { item_id: "when", option: null, body: "Friday, after QA" }]);
   });
 
   it("refuses an answer from another origin", async () => {

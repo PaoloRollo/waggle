@@ -155,6 +155,7 @@ textarea:focus,input:focus{border-color:var(--honey)}
 .gate p{margin:0;color:var(--ink2)}
 .err{color:var(--red);font-size:12.5px;min-height:1em}
 .ask{flex:none;max-height:42vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.item{display:flex;flex-direction:column;gap:4px;margin-top:6px}.item p{margin:0}
 .ask .k{font-size:10.5px;font-weight:600;line-height:1.2;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
 .rec{background:var(--side);border-radius:8px;padding:12px 16px;display:flex;flex-direction:column;gap:4px}
 .rec b{font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
@@ -338,7 +339,8 @@ function askSection(){
   var ic=el("span",{});ic.innerHTML=icon(d?"done":"ask");ic.style.display="inline-flex";
   bar.appendChild(ic);
   bar.appendChild(el("span",{class:"q",title:a?a.need:"",text:d?"Decided: "+(chosen||"Answered"):firstLine(a.need)}));
-  if(!d&&opts.length)bar.appendChild(el("span",{class:"pill",text:opts.length+(opts.length===1?" option":" options")}));
+  if(!d&&a&&a.items&&a.items.length)bar.appendChild(el("span",{class:"pill",text:a.items.length+" items"}));
+  else if(!d&&opts.length)bar.appendChild(el("span",{class:"pill",text:opts.length+(opts.length===1?" option":" options")}));
   if(!d&&recText)bar.appendChild(el("span",{class:"rec1",text:"I recommend "+recText}));
   var show=el("button",{class:"primary",type:"button","aria-expanded":String(open),text:open?"Hide":"Show",onclick:function(){sset("waggle-ask:",open?"0":"1");fillSlots()}});
   bar.appendChild(show);
@@ -361,7 +363,14 @@ function askBlock(a,d){
     var cols=[el("div",{},[el("div",{class:"k",text:past?"Asked":"Need from you"}),el("p",{text:a.need})])];
     if(a.why)cols.push(el("div",{},[el("div",{class:"k",text:"Why I can’t decide"}),el("p",{text:a.why})]));
     parts.push(el("div",{class:"nw"},cols));
-    if(opts.length&&!canAnswer())parts.push(el("div",{class:"opts"},opts.map(function(o){
+    if(a.items&&a.items.length){
+      a.items.forEach(function(it,n){
+        var io=it.options||[];
+        parts.push(el("div",{class:"item"},[el("div",{class:"k",text:"Item "+(n+1)+" of "+a.items.length}),el("b",{text:it.need}),it.why?el("p",{text:it.why}):null,it.recommendation?el("p",{class:"hint",text:"I recommend "+it.recommendation}):null]));
+        if(io.length&&!canAnswer())parts.push(el("div",{class:"opts"},io.map(function(o){
+          return el("div",{class:"opt"+(o.recommended?" rc":"")},[el("b",{text:o.title+(o.recommended?" · recommended":"")}),el("p",{text:o.label})])})));
+      });
+    }else if(opts.length&&!canAnswer())parts.push(el("div",{class:"opts"},opts.map(function(o){
       return el("div",{class:"opt"+(o.recommended?" rc":"")},[el("b",{text:o.title+(o.recommended?" · recommended":"")}),el("p",{text:o.label})])})));
   }
   return el("div",{class:"ask"+(past?" past":"")},parts);
@@ -607,33 +616,64 @@ function canAnswer(){
   var a=S&&current?(isLatest()?(S.ask||current.ask):current.ask):null;
   return !!(S&&S.viewer&&S.viewer.can_answer&&S.status!=="decided"&&a&&isLatest());
 }
+var pickedItems={},itemDrafts={};
 function answerPanel(){
-  var a=S.ask||current.ask,opts=a.options||[],who=S.viewer.name;
+  var a=S.ask||current.ask,who=S.viewer.name;
+  var multi=!!(a.items&&a.items.length>1);
+  var opts=multi?[]:(a.options||[]);
   var head=el("div",{class:"ahead"},[el("div",{class:"label",text:"Your answer"}),el("span",{class:"chip you",text:"Answering as "+who})]);
   var kids=[head];
   if(sentNote){kids.push(el("div",{class:"sent",role:"status",text:sentNote}))}
-  var t=el("textarea",{rows:"2",placeholder:opts.length?"Or write a reply":"Write your reply",maxlength:"4000","data-key":"answer"});
   var err=el("div",{class:"err"});
   var send=el("button",{class:"primary",type:"button",text:"Send answer"});
-  function ready(){send.disabled=!(picked||t.value.trim())}
-  if(opts.length)kids.push(el("div",{class:"aopts",role:"radiogroup","aria-label":"Options"},opts.map(function(o){
-    var on=picked===o.title;
-    var b=el("button",{class:"aopt"+(on?" on":"")+(o.recommended?" rc":""),type:"button",role:"radio","aria-checked":String(on),onclick:function(){picked=on?null:o.title;refreshSide()}},[el("b",{text:o.title+(o.recommended?" · recommended":"")}),el("span",{text:o.label})]);
-    return b})));
-  t.addEventListener("input",function(){aDraft=t.value;t.style.height="auto";t.style.height=Math.min(t.scrollHeight,104)+"px";ready()});
-  t.addEventListener("keydown",function(ev){ev.stopPropagation();if(ev.key==="Enter"&&(ev.metaKey||ev.ctrlKey)&&!send.disabled){ev.preventDefault();post()}});
+  var hint=el("span",{class:"hint",text:""});
+  function ready(){
+    if(multi){send.disabled=!a.items.every(function(it){return pickedItems[it.id]||(itemDrafts[it.id]||"").trim()});hint.textContent="Answer every item";return}
+    send.disabled=!(picked||t.value.trim());hint.textContent=picked?"Picked: "+picked:"Pick one or write a reply";
+  }
+  function optionButtons(list,on,set,label){
+    return el("div",{class:"aopts",role:"radiogroup","aria-label":label},list.map(function(o){
+      var sel=on()===o.title;
+      return el("button",{class:"aopt"+(sel?" on":"")+(o.recommended?" rc":""),type:"button",role:"radio","aria-checked":String(sel),onclick:function(){set(sel?null:o.title);refreshSide()}},[el("b",{text:o.title+(o.recommended?" · recommended":"")}),el("span",{text:o.label})])}));
+  }
+  function area(placeholder,get,set){
+    var x=el("textarea",{rows:"2",placeholder:placeholder,maxlength:"4000"});
+    x.addEventListener("input",function(){set(x.value);x.style.height="auto";x.style.height=Math.min(x.scrollHeight,104)+"px";ready()});
+    x.addEventListener("keydown",function(ev){ev.stopPropagation();if(ev.key==="Enter"&&(ev.metaKey||ev.ctrlKey)&&!send.disabled){ev.preventDefault();post()}});
+    if(get())x.value=get();
+    return x;
+  }
+  var t=null;
+  if(multi){
+    a.items.forEach(function(it,n){
+      var io=it.options||[];
+      kids.push(el("div",{class:"item"},[el("div",{class:"k",text:"Item "+(n+1)+" of "+a.items.length}),el("b",{text:it.need}),it.why?el("p",{text:it.why}):null,it.recommendation?el("p",{class:"hint",text:"I recommend "+it.recommendation}):null]));
+      if(io.length)kids.push(optionButtons(io,function(){return pickedItems[it.id]||null},function(v){if(v)pickedItems[it.id]=v;else delete pickedItems[it.id]},"Options for item "+(n+1)));
+      kids.push(area(io.length?"Or write a reply":"Write your reply",function(){return itemDrafts[it.id]||""},function(v){itemDrafts[it.id]=v}));
+    });
+  }else{
+    if(opts.length)kids.push(optionButtons(opts,function(){return picked},function(v){picked=v},"Options"));
+    t=area(opts.length?"Or write a reply":"Write your reply",function(){return aDraft},function(v){aDraft=v});
+    t.setAttribute("data-key","answer");
+    kids.push(t);
+  }
   function post(){
     send.disabled=true;err.textContent="";
-    var b={};if(picked)b.option=picked;if(t.value.trim())b.body=t.value.trim();
-    var shown=picked||"your reply";
-    api("/answers",{method:"POST",body:JSON.stringify(b)}).then(function(){sentNote="Sent: "+shown+". The first answer decides.";picked=null;aDraft="";load();refreshSide()}).catch(function(e){err.textContent=e.status===409?"This case already has a decision.":e.message;send.disabled=false;if(e.status===409)load()});
+    var b={},shown;
+    if(multi){
+      b.items=a.items.map(function(it){var x={item_id:it.id};if(pickedItems[it.id])x.option=pickedItems[it.id];var w=(itemDrafts[it.id]||"").trim();if(w)x.body=w;return x});
+      shown="your answers";
+    }else{
+      if(picked)b.option=picked;if(t.value.trim())b.body=t.value.trim();
+      shown=picked||"your reply";
+    }
+    api("/answers",{method:"POST",body:JSON.stringify(b)}).then(function(){sentNote="Sent: "+shown+". The first answer decides.";picked=null;aDraft="";pickedItems={};itemDrafts={};load();refreshSide()}).catch(function(e){err.textContent=e.status===409?"This case already has a decision.":e.message;send.disabled=false;if(e.status===409)load()});
   }
   send.addEventListener("click",post);
-  if(aDraft){t.value=aDraft}
   ready();
-  kids.push(t,err,el("div",{class:"row"},[el("span",{class:"hint",text:picked?"Picked: "+picked:"Pick one or write a reply"}),send]));
+  kids.push(err,el("div",{class:"row"},[hint,send]));
   var log=(S.answers||[]);
-  if(log.length)kids.push(el("div",{class:"alog"},log.map(function(x){return el("span",{text:x.author_name+(x.option?" picked "+x.option:" replied")+" · "+ago(x.created_at)})})));
+  if(log.length)kids.push(el("div",{class:"alog"},log.map(function(x){return el("span",{text:x.author_name+(x.items?" answered "+x.items.length+" items":x.option?" picked "+x.option:" replied")+" · "+ago(x.created_at)})})));
   return el("div",{class:"answer"},kids);
 }
 // On a phone the page is a card. It opens full screen, where the comment pins work as on a computer.

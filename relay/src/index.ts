@@ -54,12 +54,34 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 // The question the agent asks the team. Plain text only: the page sets it with textContent.
+export type AskOption = { title: string; label: string; recommended?: boolean };
+export type AskItem = { id: string; need: string; why?: string; recommendation?: string; options?: AskOption[] };
 export type Ask = {
   need: string;
   why?: string;
   recommendation?: string;
-  options?: { title: string; label: string; recommended?: boolean }[];
+  options?: AskOption[];
+  // WAG-420: a case with several items. Each open item has its own question, options and recommendation.
+  items?: AskItem[];
 };
+
+function optionsOf(v: unknown, label: string): AskOption[] {
+  if (!Array.isArray(v)) throw new HttpError(400, `${label}.options must be a list`);
+  if (v.length > 12) throw new HttpError(400, `${label}.options has 12 options at most`);
+  return v.map((x) => {
+    if (typeof x !== "object" || x === null || Array.isArray(x)) throw new HttpError(400, `${label}.options must hold objects`);
+    const op = x as Record<string, unknown>;
+    if (op.recommended !== undefined && typeof op.recommended !== "boolean") throw new HttpError(400, `${label}.options.recommended must be true or false`);
+    const item: AskOption = {
+      title: text(op.title, `${label}.options.title`, 80)!,
+      label: text(op.label, `${label}.options.label`, 600)!,
+    };
+    if (op.recommended) item.recommended = true;
+    return item;
+  });
+}
+
+const ASK_ITEMS_MAX = 12;
 
 export function askOf(v: unknown): Ask | null {
   if (v === undefined || v === null) return null;
@@ -70,20 +92,23 @@ export function askOf(v: unknown): Ask | null {
   if (why) ask.why = why;
   const recommendation = text(o.recommendation, "ask.recommendation", 300, false);
   if (recommendation) ask.recommendation = recommendation;
-  if (o.options !== undefined && o.options !== null) {
-    if (!Array.isArray(o.options)) throw new HttpError(400, "ask.options must be a list");
-    if (o.options.length > 12) throw new HttpError(400, "ask.options has 12 options at most");
-    ask.options = o.options.map((x) => {
-      if (typeof x !== "object" || x === null || Array.isArray(x)) throw new HttpError(400, "ask.options must hold objects");
-      const op = x as Record<string, unknown>;
-      if (op.recommended !== undefined && typeof op.recommended !== "boolean") throw new HttpError(400, "ask.options.recommended must be true or false");
-      const item: { title: string; label: string; recommended?: boolean } = {
-        title: text(op.title, "ask.options.title", 80)!,
-        label: text(op.label, "ask.options.label", 600)!,
-      };
-      if (op.recommended) item.recommended = true;
+  if (o.options !== undefined && o.options !== null) ask.options = optionsOf(o.options, "ask");
+  if (o.items !== undefined && o.items !== null) {
+    if (!Array.isArray(o.items)) throw new HttpError(400, "ask.items must be a list");
+    if (o.items.length > ASK_ITEMS_MAX) throw new HttpError(400, `ask.items has ${ASK_ITEMS_MAX} items at most`);
+    const items = o.items.map((x) => {
+      if (typeof x !== "object" || x === null || Array.isArray(x)) throw new HttpError(400, "ask.items must hold objects");
+      const io = x as Record<string, unknown>;
+      const item: AskItem = { id: text(io.id, "ask.items.id", 40)!, need: text(io.need, "ask.items.need", 600)! };
+      const iwhy = text(io.why, "ask.items.why", 1000, false);
+      if (iwhy) item.why = iwhy;
+      const irec = text(io.recommendation, "ask.items.recommendation", 300, false);
+      if (irec) item.recommendation = irec;
+      if (io.options !== undefined && io.options !== null) item.options = optionsOf(io.options, "ask.items");
       return item;
     });
+    if (new Set(items.map((i) => i.id)).size !== items.length) throw new HttpError(400, "ask.items has the same id twice");
+    if (items.length > 1) ask.items = items;
   }
   return ask;
 }
@@ -94,6 +119,15 @@ function parseGallery(v: unknown): string[] {
     return Array.isArray(a) ? a.filter((n): n is string => typeof n === "string") : [];
   } catch {
     return [];
+  }
+}
+
+function parseItems(v: unknown): unknown[] | null {
+  try {
+    const a = typeof v === "string" ? JSON.parse(v) : null;
+    return Array.isArray(a) ? a : null;
+  } catch {
+    return null;
   }
 }
 
@@ -350,10 +384,10 @@ async function requireFreeGuestName(env: Env, c: CaseRow, name: string): Promise
 function publicAnswer(row: Record<string, unknown>, showEmail: boolean): Record<string, unknown> {
   const email = typeof row.author_email === "string" ? row.author_email : null;
   const name = !showEmail && email && row.author_name === email ? email.split("@")[0] : row.author_name;
-  return { id: row.id, round_seq: row.round_seq, option: row.option ?? null, body: row.body ?? null, author_kind: row.author_kind, author_name: name, author_email: showEmail ? email : null, created_at: row.created_at };
+  return { id: row.id, round_seq: row.round_seq, option: row.option ?? null, body: row.body ?? null, items: parseItems(row.items), author_kind: row.author_kind, author_name: name, author_email: showEmail ? email : null, created_at: row.created_at };
 }
 
-// Who may answer: "Only people invited" = a signed-in person on the list of emails. "Personal links" = a person who
+// Who may answer: "Only people invited" = a signed-in person on the list of emails (any signed-in person on an open link case). "Personal links" = a person who
 // opened their own link. The owner answers on the Mac. A guest who only typed a name never answers.
 async function mayAnswer(env: Env, c: CaseRow, v: Viewer | null): Promise<boolean> {
   if (!v) return false;
@@ -371,14 +405,40 @@ async function addAnswer(env: Env, request: Request, c: CaseRow, v: Viewer): Pro
   if ((c.status ?? "open") === "decided") throw new HttpError(409, "This ask already has an answer.");
   const ask = parseAsk(c.ask);
   if (!ask) throw new HttpError(400, "There is nothing to answer yet.");
-  const b = await body<{ option?: unknown; body?: unknown }>(request);
-  const note = text(b.body, "body", DECISION_NOTE_MAX, false);
+  const b = await body<{ option?: unknown; body?: unknown; items?: unknown }>(request);
   let option: string | null = null;
-  if (b.option !== undefined && b.option !== null) {
-    option = text(b.option, "option", 80)!;
-    if (!(ask.options ?? []).some((o) => o.title === option)) throw new HttpError(400, "That option is not offered.");
+  let note: string | null | undefined;
+  let items: { item_id: string; option: string | null; body: string | null }[] | null = null;
+  if (ask.items && ask.items.length > 1) {
+    // Several items: one answer holds one reply for each item.
+    if (!Array.isArray(b.items)) throw new HttpError(400, "Answer every item.");
+    const seen = new Set<string>();
+    items = b.items.map((x) => {
+      if (typeof x !== "object" || x === null || Array.isArray(x)) throw new HttpError(400, "items must hold objects");
+      const r = x as Record<string, unknown>;
+      const id = text(r.item_id, "item_id", 40)!;
+      const item = ask.items!.find((i) => i.id === id);
+      if (!item) throw new HttpError(400, "That item is not in this ask.");
+      if (seen.has(id)) throw new HttpError(400, "An item has two answers.");
+      seen.add(id);
+      const itemNote = text(r.body, "body", DECISION_NOTE_MAX, false) ?? null;
+      let itemOption: string | null = null;
+      if (r.option !== undefined && r.option !== null) {
+        itemOption = text(r.option, "option", 80)!;
+        if (!(item.options ?? []).some((o) => o.title === itemOption)) throw new HttpError(400, "That option is not offered.");
+      }
+      if (itemOption === null && !itemNote) throw new HttpError(400, "Pick an option or write a reply for every item.");
+      return { item_id: id, option: itemOption, body: itemNote };
+    });
+    if (items.length !== ask.items.length) throw new HttpError(400, "Answer every item.");
+  } else {
+    note = text(b.body, "body", DECISION_NOTE_MAX, false);
+    if (b.option !== undefined && b.option !== null) {
+      option = text(b.option, "option", 80)!;
+      if (!(ask.options ?? []).some((o) => o.title === option)) throw new HttpError(400, "That option is not offered.");
+    }
+    if (option === null && !note) throw new HttpError(400, "Pick an option or write a reply.");
   }
-  if (option === null && !note) throw new HttpError(400, "Pick an option or write a reply.");
   await limit(env, `answers:${v.limitKey}`, LIMITS.answersPerPersonHour, 3600_000, "You sent a lot of answers. Try again in a while.");
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM answers WHERE case_id = ?").bind(c.id).first<{ n: number }>();
   if ((count?.n ?? 0) >= LIMITS.answersPerCase) throw new HttpError(429, `This case has reached its limit of ${LIMITS.answersPerCase} answers.`);
@@ -389,6 +449,7 @@ async function addAnswer(env: Env, request: Request, c: CaseRow, v: Viewer): Pro
     round_seq: last?.seq ?? 0,
     option,
     body: note ?? null,
+    items: items ? JSON.stringify(items) : null,
     author_kind: v.personal ? "person" : "member",
     author_name: v.name,
     author_email: v.email,
@@ -397,9 +458,9 @@ async function addAnswer(env: Env, request: Request, c: CaseRow, v: Viewer): Pro
     created_at: Date.now(),
   };
   await env.DB.prepare(
-    "INSERT INTO answers (id, case_id, round_seq, option, body, author_kind, author_name, author_email, author_user_id, author_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO answers (id, case_id, round_seq, option, body, items, author_kind, author_name, author_email, author_user_id, author_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   )
-    .bind(row.id, row.case_id, row.round_seq, row.option, row.body, row.author_kind, row.author_name, row.author_email, row.author_user_id, row.author_key, row.created_at)
+    .bind(row.id, row.case_id, row.round_seq, row.option, row.body, row.items, row.author_kind, row.author_name, row.author_email, row.author_user_id, row.author_key, row.created_at)
     .run();
   return json({ answer: publicAnswer(row, false) }, 201);
 }
