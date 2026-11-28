@@ -121,6 +121,87 @@ enum ShareSheetLogic {
     static let whatIsShared = "Shares the question, the options and each round's page. Your conversation with the agent stays on this Mac."
 
     static let offLine = "Sharing is off. Turn it on in Settings, on the Sharing page."
+
+    // MARK: WAG-426: people, roles and the rule
+
+    /// The name shown for a person: the given name, or the start of an email with a capital letter.
+    static func displayName(_ key: String) -> String {
+        let base = key.contains("@") ? String(key.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)[0]) : key
+        guard let first = base.first else { return key }
+        return base == base.lowercased() ? first.uppercased() + base.dropFirst() : base
+    }
+
+    /// The name the relay gives a person in a verdict: the start of an email, or the name of a personal link.
+    static func relayName(_ key: String) -> String {
+        key.contains("@") ? String(key.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)[0]).lowercased() : key.lowercased()
+    }
+
+    /// "Ashiv", "Ashiv and Marcel", "Ashiv, Marcel and Andrea". `last` is "and" or "or".
+    static func nameList(_ names: [String], last: String = "and") -> String {
+        switch names.count {
+        case 0: ""
+        case 1: names[0]
+        default: names.dropLast().joined(separator: ", ") + " \(last) " + names[names.count - 1]
+        }
+    }
+
+    /// The one line under the list that says the rule in words.
+    static func ruleLine(reviewers: [String], rule: DecisionRule) -> String {
+        let names = reviewers.map(displayName)
+        switch names.count {
+        case 0: return "No one marked \u{201C}Must review\u{201D}: the first pick from anyone decides."
+        case 1: return "Claude waits for \(names[0])."
+        default:
+            return rule == .all
+                ? "Claude waits until \(nameList(names)) \(names.count == 2 ? "both" : "all") pick."
+                : "The first pick from \(nameList(names, last: "or")) decides."
+        }
+    }
+
+    /// The label of the "Decision needs" menu for a rule and a number of reviewers (two or more).
+    static func ruleTitle(_ rule: DecisionRule, reviewerCount: Int) -> String {
+        rule == .all ? (reviewerCount == 2 ? "Both reviewers" : "All reviewers") : "Any one reviewer"
+    }
+
+    /// A pick time for a row: "9:41" today, else "12 Nov, 9:41".
+    static func pickTime(_ iso: String?, now: Date = Date(), calendar: Calendar = .current) -> String? {
+        guard let iso, let date = KnockDateFormat.date(from: iso) else { return nil }
+        let time = DateFormatter()
+        time.calendar = calendar
+        time.timeZone = calendar.timeZone
+        time.dateFormat = "H:mm"
+        if calendar.isDate(date, inSameDayAs: now) { return time.string(from: date) }
+        time.dateFormat = "d MMM, H:mm"
+        return time.string(from: date)
+    }
+
+    /// The text of one person's status once the case is shared. Nil for a person who is not a reviewer and has no pick.
+    static func statusLine(role: PersonRole, pick: ShareReview.Pick?, now: Date = Date()) -> (text: String, picked: Bool) {
+        if let pick, pick.pickedAt != nil {
+            let what = pick.option.map { "Picked \u{201C}\($0)\u{201D}" } ?? "Replied"
+            let when = pickTime(pick.pickedAt, now: now).map { " \u{00B7} \($0)" } ?? ""
+            return (what + when, true)
+        }
+        return role == .review ? ("Waiting for a pick", false) : ("Can answer", false)
+    }
+
+    /// The line when the reviewers picked different things.
+    static let disagreeLine = "Reviewers disagree. Their picks are above. Decide in the case."
+}
+
+/// WAG-426: what a person in the sheet may do. "Must review" makes their pick needed to decide.
+enum PersonRole: String, Sendable {
+    case answer
+    case review
+
+    var title: String { self == .review ? "Must review" : "Can answer" }
+}
+
+/// One person in the sheet. `key` is the lower-case email (people invited) or the name (personal links).
+struct SheetPerson: Equatable, Identifiable, Sendable {
+    let key: String
+    var role: PersonRole
+    var id: String { key }
 }
 
 /// One shared case as the app sees it: the saved state, the sheet and the comment list read it. One
@@ -137,6 +218,20 @@ final class SharingModel: ObservableObject {
     @Published var answerMode: SharingAnswerMode = .signedIn
     /// The names for personal links, comma or line separated.
     @Published var peopleText = ""
+    /// WAG-426: the people of the sheet before sharing, the field to add one, and the rule.
+    @Published var draftPeople: [SheetPerson] = [] {
+        // The share call reads the typed lines: keep them in step with the list.
+        didSet {
+            let line = draftPeople.map(\.key).joined(separator: ", ")
+            emailText = line
+            peopleText = line
+        }
+    }
+    @Published var newPerson = ""
+    @Published var newRole: PersonRole = .answer
+    @Published var draftRule: DecisionRule = .all
+    /// A plain line under the invite field when what was typed cannot be added.
+    @Published private(set) var inviteProblem: String?
     /// True for a short while after "Copy link", so the button can say "Copied".
     @Published private(set) var copied = false
     /// True once the daemon answered at least once. Until then `state` is the placeholder, not the truth.
@@ -147,6 +242,7 @@ final class SharingModel: ObservableObject {
     private let fetch: () async throws -> SharingState
     private let refreshCall: () async throws -> SharingState
     private let updateCall: (SharingMode, [String]?) async throws -> SharingState
+    private var updateWhoCall: (SharingMode, [String]?, [String]?, [String]?, DecisionRule?) async throws -> SharingState = { _, _, _, _, _ in .off }
     private let openPageCall: () async throws -> String
     private let replyCall: (String, String) async throws -> SharingState
     private let resolveCall: (String, Bool) async throws -> SharingState
@@ -166,6 +262,9 @@ final class SharingModel: ObservableObject {
         fetch = { try await client.sharingGet(caseId: caseId) }
         refreshCall = { try await client.sharingRefresh(caseId: caseId) }
         updateCall = { mode, emails in try await client.sharingUpdate(caseId: caseId, mode: mode, emails: emails) }
+        updateWhoCall = { mode, emails, people, reviewers, rule in
+            try await client.sharingUpdate(caseId: caseId, mode: mode, emails: emails, people: people, reviewers: reviewers, decisionRule: rule)
+        }
         openPageCall = { try await client.sharingOpenPage(caseId: caseId) }
         replyCall = { parent, body in try await client.sharingReply(caseId: caseId, parentId: parent, body: body) }
         resolveCall = { id, resolved in try await client.sharingResolve(caseId: caseId, commentId: id, resolved: resolved) }
@@ -188,8 +287,10 @@ final class SharingModel: ObservableObject {
         resolve: @escaping (String, Bool) async throws -> SharingState = { _, _ in .off },
         closeComments: @escaping (Bool) async throws -> SharingState = { _ in .off },
         comment: @escaping (String) async throws -> SharingState = { _ in .off },
-        markLateGiven: @escaping () async throws -> SharingState = { .off }
+        markLateGiven: @escaping () async throws -> SharingState = { .off },
+        updateWho: @escaping (SharingMode, [String]?, [String]?, [String]?, DecisionRule?) async throws -> SharingState = { _, _, _, _, _ in .off }
     ) {
+        updateWhoCall = updateWho
         markLateGivenCall = markLateGiven
         commentCall = comment
         replyCall = reply
@@ -216,6 +317,112 @@ final class SharingModel: ObservableObject {
         state.enabled && ShareSheetLogic.canShare(mode: mode, emailText: emailText, busy: isBusy)
             && (answerMode == .signedIn || !ShareSheetLogic.parsePeople(peopleText).isEmpty)
     }
+
+    // MARK: WAG-426: the people, their roles and the rule
+
+    /// The people the sheet lists: the draft before sharing, the saved list after.
+    var people: [SheetPerson] {
+        guard let share = state.share else { return draftPeople }
+        let keys = share.answerMode == .personalLink ? share.links.map(\.name) : share.emails
+        return keys.map { SheetPerson(key: $0, role: share.reviewers.contains($0.lowercased()) ? .review : .answer) }
+    }
+    var reviewerKeys: [String] { people.filter { $0.role == .review }.map(\.key) }
+    /// The rule is chosen only with two or more reviewers.
+    var showsRule: Bool { reviewerKeys.count >= 2 }
+    var rule: DecisionRule { state.share?.decisionRule ?? draftRule }
+    var ruleLine: String { ShareSheetLogic.ruleLine(reviewers: reviewerKeys, rule: rule) }
+    var ruleTitle: String { ShareSheetLogic.ruleTitle(rule, reviewerCount: reviewerKeys.count) }
+    var isPersonal: Bool { state.share.map { $0.answerMode == .personalLink } ?? (answerMode == .personalLink) }
+    /// "Reviewers disagree": the case waits for the owner.
+    var reviewersDisagree: Bool { isShared && state.review.state == .disagree }
+
+    /// The pick of a person, matched on the name the relay uses.
+    func pick(for person: SheetPerson) -> ShareReview.Pick? {
+        let name = ShareSheetLogic.relayName(person.key)
+        return state.review.reviewers.first { $0.name.lowercased() == name && $0.pickedAt != nil }
+    }
+
+    /// Adds what was typed in the invite field with the chosen role. Emails for people invited, names for personal links.
+    func invite() async {
+        inviteProblem = nil
+        let typed = newPerson.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return }
+        let keys: [String]
+        if isPersonal {
+            keys = ShareSheetLogic.parsePeople(typed)
+        } else {
+            keys = ShareSheetLogic.parseEmails(typed)
+            if let bad = keys.first(where: { !ShareSheetLogic.isEmail($0) }) {
+                inviteProblem = "Check \(bad). It is not a full email."
+                return
+            }
+        }
+        let known = Set(people.map { $0.key.lowercased() })
+        let fresh = keys.filter { !known.contains($0.lowercased()) }
+        guard people.count + fresh.count <= (isPersonal ? 20 : ShareSheetLogic.maxEmails) else {
+            inviteProblem = isPersonal ? "20 people at most." : "\(ShareSheetLogic.maxEmails) emails at most."
+            return
+        }
+        newPerson = ""
+        if fresh.isEmpty { return }
+        if isShared {
+            let added = fresh.map { SheetPerson(key: $0, role: newRole) }
+            await applyWho(people: people + added, newNames: isPersonal ? fresh : nil)
+        } else {
+            draftPeople += fresh.map { SheetPerson(key: $0, role: newRole) }
+        }
+    }
+
+    func setRole(_ key: String, _ role: PersonRole) async {
+        if isShared {
+            await applyWho(people: people.map { $0.key == key ? SheetPerson(key: $0.key, role: role) : $0 })
+        } else if let i = draftPeople.firstIndex(where: { $0.key == key }) {
+            draftPeople[i].role = role
+        }
+    }
+
+    func removePerson(_ key: String) async {
+        if isShared {
+            await applyWho(people: people.filter { $0.key != key })
+        } else {
+            draftPeople.removeAll { $0.key == key }
+        }
+    }
+
+    /// Personal links cannot be taken back after sharing, so a person of a personal-link share has no "Remove" there.
+    var canRemovePeople: Bool { !(isShared && isPersonal) }
+
+    func setRule(_ rule: DecisionRule) async {
+        if isShared {
+            await applyWho(people: people, rule: rule)
+        } else {
+            draftRule = rule
+        }
+    }
+
+    /// The access row before sharing: people invited, or personal links. A change starts a new list: emails and names do not mix.
+    func setAccess(_ mode: SharingAnswerMode) {
+        guard !isShared, answerMode != mode else { return }
+        answerMode = mode
+        self.mode = mode == .personalLink ? .link : .emails
+        draftPeople = []
+        inviteProblem = nil
+    }
+
+    /// One edit of a shared case: the list, the roles, the rule. The daemon sends it to the relay.
+    private func applyWho(people list: [SheetPerson], newNames: [String]? = nil, rule: DecisionRule? = nil) async {
+        guard let share = state.share else { return }
+        let reviewers = list.filter { $0.role == .review }.map { $0.key.lowercased() }
+        let personal = share.answerMode == .personalLink
+        await run { [self] in
+            try await updateWhoCall(
+                share.mode, personal ? [] : list.map(\.key), personal ? newNames : nil, reviewers,
+                reviewers.count >= 2 ? (rule ?? share.decisionRule) : rule)
+        }
+    }
+
+    /// The sheet can share when the list has a person and the sheet is not busy.
+    var canShareList: Bool { state.enabled && !isBusy && !draftPeople.isEmpty && canShare }
     /// The line under the sheet: what the model knows went wrong, else the relay's last problem.
     var errorLine: String? {
         if let problem { return problem }
@@ -263,10 +470,14 @@ final class SharingModel: ObservableObject {
         guard canShare else { return }
         guard let client else { return }
         let personal = answerMode == .personalLink
+        let reviewers = reviewerKeys.map { $0.lowercased() }
+        // With a list of people (the sheet), people invited means mode "emails". Without one, the old choice stands.
+        let shareMode: SharingMode = draftPeople.isEmpty ? mode : (personal ? .link : .emails)
         await run { [self] in
             try await client.sharingStart(
-                caseId: caseId, mode: personal ? .link : mode, emails: personal ? [] : ShareSheetLogic.parseEmails(emailText),
-                answerMode: personal ? .personalLink : nil, people: personal ? ShareSheetLogic.parsePeople(peopleText) : nil)
+                caseId: caseId, mode: personal ? .link : shareMode, emails: personal ? [] : ShareSheetLogic.parseEmails(emailText),
+                answerMode: personal ? .personalLink : nil, people: personal ? ShareSheetLogic.parsePeople(peopleText) : nil,
+                reviewers: reviewers.isEmpty ? nil : reviewers, decisionRule: reviewers.count >= 2 ? draftRule : nil)
         }
     }
 

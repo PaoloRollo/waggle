@@ -86,7 +86,7 @@ struct ShareSheetView: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(model.isShared ? "This case is shared" : (model.needsSignIn ? "Sign in to share" : "Share this case"))
+                    Text(model.needsSignIn && !model.isShared ? "Sign in to share" : "Share this case")
                         .knockTextStyle(Theme.Typography.panelTitleSm16w650)
                         .foregroundColor(Theme.Colors.ink)
                     if model.isShared {
@@ -98,23 +98,21 @@ struct ShareSheetView: View {
                         .accessibilityElement(children: .combine)
                     }
                 }
-                if !model.isShared && model.state.enabled && !model.needsSignIn {
-                    Text("Your team reads it in a browser and can comment.")
+                if model.state.enabled && !model.needsSignIn || model.isShared {
+                    Text("Your team answers in a browser. Their picks land in this case.")
                         .knockTextStyle(Theme.Typography.body12_5w400)
                         .foregroundColor(Theme.Colors.ink3)
                 }
             }
-            if let share = model.state.share {
-                sharedBody(share)
-            } else if model.needsSignIn {
+            if model.needsSignIn && !model.isShared {
                 SignInStepView(connect: model.connect)
-            } else if !model.state.enabled {
+            } else if !model.state.enabled && !model.isShared {
                 Text(ShareSheetLogic.offLine)
                     .knockTextStyle(Theme.Typography.body13w400)
                     .foregroundColor(Theme.Colors.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                chooseBody
+                peopleBody
             }
             if model.needsSignIn {
                 // The sign-in step shows its own plain line.
@@ -138,149 +136,202 @@ struct ShareSheetView: View {
         }
     }
 
-    private var chooseBody: some View {
+    // MARK: WAG-426: one sheet before and after sharing
+
+    /// Invite field, who has access, the people with a role each, the rule, the line in words, the comments, the footer.
+    private var peopleBody: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if model.answerMode == .signedIn { audienceChoice(showsExplainer: false) }
-            answerChoice
-            Text(ShareSheetLogic.whatIsShared)
+            inviteRow
+            if let problem = model.inviteProblem {
+                Text(problem)
+                    .knockTextStyle(Theme.Typography.body12_5w400)
+                    .foregroundColor(Theme.Colors.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            accessSection
+            if model.showsRule { ruleRow }
+            Text(model.ruleLine)
                 .knockTextStyle(Theme.Typography.body12_5w400)
                 .foregroundColor(Theme.Colors.ink3)
                 .fixedSize(horizontal: false, vertical: true)
-        }
-        .animation(.easeOut(duration: 0.18), value: model.answerMode)
-    }
-
-    /// WAG-420: who can answer on the page. Set at share time.
-    private var answerChoice: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("WHO CAN ANSWER")
-                .knockTextStyle(Theme.AskDoc.Typography.monoLabel10_5)
-                .foregroundColor(Theme.Colors.ink3)
-            ShareChoiceRow(
-                title: "Only people invited", detail: "People on your list sign in, then pick an option or write a reply.",
-                isChosen: model.answerMode == .signedIn
-            ) { model.answerMode = .signedIn }
-            ShareChoiceRow(
-                title: "Personal links", detail: "Each person gets their own link. Anyone with that link can answer as that person.",
-                isChosen: model.answerMode == .personalLink
-            ) {
-                model.answerMode = .personalLink
-                model.mode = .link
-                peopleFocused = true
-            }
-            if model.answerMode == .personalLink {
-                TextField("Ada, Bo", text: $model.peopleText)
-                    .textFieldStyle(.plain)
-                    .focused($peopleFocused)
-                    .accessibilityLabel("Names")
-                    .knockTextStyle(Theme.Typography.body13w400)
-                    .foregroundColor(Theme.Colors.ink)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 10)
-                    .background(Theme.Colors.list)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(peopleFocused ? Theme.Colors.honey500 : Theme.Colors.line, lineWidth: 1))
-                    .padding(.top, 4)
-                    .onAppear { peopleFocused = true }
-                Text("Type one name for each person, with commas between them.")
-                    .knockTextStyle(Theme.Typography.body12_5w400)
-                    .foregroundColor(Theme.Colors.ink3)
+                .accessibilityIdentifier("share-rule-line")
+            if model.reviewersDisagree {
+                Text(ShareSheetLogic.disagreeLine)
+                    .knockTextStyle(Theme.Typography.rowTitle13_5w600)
+                    .foregroundColor(Theme.Colors.accent)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    /// The personal links after sharing, each with its own Copy button. They stay in the Keychain on this Mac until sharing stops.
-    private func personLinks(_ links: [PersonLink]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("PERSONAL LINKS")
-                .knockTextStyle(Theme.AskDoc.Typography.monoLabel10_5)
-                .foregroundColor(Theme.Colors.ink3)
-            ForEach(links, id: \.name) { link in
-                HStack(spacing: 8) {
-                    Text(link.name)
-                        .knockTextStyle(Theme.Typography.rowTitle13_5w600)
-                        .foregroundColor(Theme.Colors.ink)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Copy") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(link.url, forType: .string)
-                    }
-                    .buttonStyle(SettingsButtonStyle(kind: .secondary))
-                    .accessibilityLabel("Copy link for \(link.name)")
-                    .pointerCursor()
-                }
-            }
-        }
-    }
-
-    private func audienceChoice(showsExplainer: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            choice("Anyone with the link", detail: "People with the link can read it. They give a name to comment.", mode: .link)
-            choice("Only these emails", detail: "People you list sign in with their email.", mode: .emails)
-            if model.mode == .emails {
-                TextField("ada@example.com, bo@example.com", text: $model.emailText)
-                    .textFieldStyle(.plain)
-                    .focused($emailFocused)
-                    .accessibilityLabel("Emails")
-                    .knockTextStyle(Theme.Typography.body13w400)
-                    .foregroundColor(Theme.Colors.ink)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 10)
-                    .background(Theme.Colors.list)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(emailFocused ? Theme.Colors.honey500 : Theme.Colors.line, lineWidth: 1))
-                    .padding(.top, 4)
-                    .onAppear { emailFocused = true }
-                if let many = ShareSheetLogic.tooManyEmails(model.emailText) {
-                    Text(many)
-                        .knockTextStyle(Theme.Typography.body12_5w400)
-                        .foregroundColor(Theme.Colors.accent)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if let bad = ShareSheetLogic.firstBadEmail(model.emailText) {
-                    Text("Check \(bad). It is not a full email.")
-                        .knockTextStyle(Theme.Typography.body12_5w400)
-                        .foregroundColor(Theme.Colors.accent)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
             if let note = model.newLinkNote {
                 Text(note)
                     .knockTextStyle(Theme.Typography.body12_5w400)
                     .foregroundColor(Theme.Colors.ink3)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
             }
-            if showsExplainer {
+            if let share = model.state.share { sharedExtras(share) } else {
                 Text(ShareSheetLogic.whatIsShared)
                     .knockTextStyle(Theme.Typography.body12_5w400)
                     .foregroundColor(Theme.Colors.ink3)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6)
             }
         }
-        .animation(.easeOut(duration: 0.18), value: model.mode)
+        .animation(.easeOut(duration: 0.18), value: model.people)
     }
 
-    private func choice(_ title: String, detail: String, mode: SharingMode) -> some View {
-        ShareChoiceRow(title: title, detail: detail, isChosen: model.mode == mode) {
-            model.mode = mode
-            if mode == .emails { emailFocused = true }
+    private var inviteRow: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 4) {
+                TextField(model.isPersonal ? "Add people by name" : "Add people by email", text: $model.newPerson)
+                    .textFieldStyle(.plain)
+                    .focused($emailFocused)
+                    .accessibilityLabel(model.isPersonal ? "Add people by name" : "Add people by email")
+                    .knockTextStyle(Theme.Typography.body13w400)
+                    .foregroundColor(Theme.Colors.ink)
+                    .onSubmit { Task { await model.invite() } }
+                RoleMenu(role: $model.newRole, label: "Role for new people", canRemove: false, onRemove: nil)
+            }
+            .padding(.vertical, 4)
+            .padding(.leading, 10)
+            .padding(.trailing, 4)
+            .frame(minHeight: 36)
+            .background(Theme.Colors.list)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(emailFocused ? Theme.Colors.honey500 : Theme.Colors.line, lineWidth: 1))
+            Button { Task { await model.invite() } } label: {
+                Text("Invite")
+                    .knockTextStyle(Theme.Typography.buttonSm12_5w600)
+                    .foregroundColor(canInvite ? Theme.Colors.ink : Theme.Colors.ink3)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 36)
+                    .background(canInvite ? Theme.Colors.honeySoft : Theme.Colors.side)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+            .disabled(!canInvite || model.isBusy)
+            .pointerCursor()
         }
     }
 
-    private func sharedBody(_ share: CaseShare) -> some View {
+    private var canInvite: Bool { !model.newPerson.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// "Who has access": the access row first, then Simone as Owner, then one row for each person.
+    private var accessSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("WHO HAS ACCESS")
+                .knockTextStyle(Theme.AskDoc.Typography.monoLabel10_5)
+                .foregroundColor(Theme.Colors.ink3)
+                .padding(.bottom, 2)
+            accessRow
+            Divider().overlay(Theme.Colors.line).padding(.vertical, 2)
+            PersonLine(
+                initial: "S", title: "Simone", titleNote: " (you)", status: ("Shares the case", false), isWaiting: false,
+                trailing: { Text("Owner").knockTextStyle(Theme.Typography.body12_5w400).foregroundColor(Theme.Colors.ink3).padding(.horizontal, 8) })
+            ForEach(model.people) { person in
+                personRow(person)
+            }
+        }
+    }
+
+    private var accessRow: some View {
+        let personal = model.isPersonal
+        return HStack(spacing: 10) {
+            Image(systemName: personal ? "key" : "lock")
+                .font(.system(size: 13))
+                .foregroundColor(Theme.Colors.ink2)
+                .frame(width: 28, height: 28)
+                .background(Theme.Colors.side)
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(personal ? "Personal links" : "Only people invited")
+                    .knockTextStyle(Theme.Typography.rowTitle13_5w600).foregroundColor(Theme.Colors.ink)
+                Text(personal ? "No sign-in. A forwarded link answers as that person." : "They sign in with email or Google.")
+                    .knockTextStyle(Theme.Typography.body12_5w400).foregroundColor(Theme.Colors.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if !model.isShared {
+                Menu {
+                    Button { model.setAccess(.signedIn) } label: { menuLabel("Only people invited", on: !personal) }
+                    Button { model.setAccess(.personalLink) } label: { menuLabel("Personal links", on: personal) }
+                } label: {
+                    MenuCaption(text: "Change")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("Change who has access")
+            }
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func menuLabel(_ title: String, on: Bool) -> some View {
+        if on { return AnyView(Label(title, systemImage: "checkmark")) }
+        return AnyView(Text(title))
+    }
+
+    private func personRow(_ person: SheetPerson) -> some View {
+        let pick = model.isShared ? model.pick(for: person) : nil
+        let status: (text: String, picked: Bool) = model.isShared
+            ? ShareSheetLogic.statusLine(role: person.role, pick: pick)
+            : (person.role == .review ? "Their pick is needed to decide" : (model.isPersonal ? "Personal link" : person.key), false)
+        let waiting = model.isShared && person.role == .review && !status.picked
+        let link = model.state.share?.links.first { $0.name.lowercased() == person.key.lowercased() }
+        return PersonLine(
+            initial: String(ShareSheetLogic.displayName(person.key).prefix(1)).uppercased(),
+            title: ShareSheetLogic.displayName(person.key), titleNote: nil, status: status, isWaiting: waiting,
+            trailing: {
+                HStack(spacing: 2) {
+                    if let link {
+                        QuietTextButton(title: "Copy link") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(link.url, forType: .string)
+                        }
+                        .accessibilityLabel("Copy link for \(link.name)")
+                    }
+                    RoleMenu(
+                        role: Binding(get: { person.role }, set: { new in Task { await model.setRole(person.key, new) } }),
+                        label: "Role of \(ShareSheetLogic.displayName(person.key))", canRemove: model.canRemovePeople,
+                        onRemove: { Task { await model.removePerson(person.key) } })
+                }
+                .disabled(model.isBusy)
+            })
+    }
+
+    private var ruleRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.seal")
+                .font(.system(size: 13))
+                .foregroundColor(Theme.Colors.ink2)
+                .frame(width: 28, height: 28)
+                .background(Theme.Colors.side)
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Decision needs").knockTextStyle(Theme.Typography.rowTitle13_5w600).foregroundColor(Theme.Colors.ink)
+                Text("\(model.reviewerKeys.count) reviewers marked")
+                    .knockTextStyle(Theme.Typography.body12_5w400).foregroundColor(Theme.Colors.ink3)
+            }
+            Spacer(minLength: 8)
+            Menu {
+                Button { Task { await model.setRule(.all) } } label: { menuLabel(ShareSheetLogic.ruleTitle(.all, reviewerCount: model.reviewerKeys.count), on: model.rule == .all) }
+                Button { Task { await model.setRule(.any) } } label: { menuLabel("Any one reviewer", on: model.rule == .any) }
+            } label: {
+                MenuCaption(text: model.ruleTitle)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(model.isBusy)
+            .accessibilityLabel("Decision needs")
+            .accessibilityValue(model.ruleTitle)
+        }
+        .frame(minHeight: 44)
+    }
+
+    /// After sharing: the invite problem, skipped rounds, and the two comment rows of WAG-399.
+    private func sharedExtras(_ share: CaseShare) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            if share.answerMode == .personalLink, !share.links.isEmpty {
-                personLinks(share.links)
-            } else {
-                linkCard(share)
-            }
-            if model.isChangingAudience {
-                audienceChoice(showsExplainer: false)
-            } else {
-                rowsCard(share)
-            }
             if let line = model.inviteLine {
                 Text(line)
                     .knockTextStyle(Theme.Typography.body12_5w400)
@@ -293,54 +344,14 @@ struct ShareSheetView: View {
                     .foregroundColor(Theme.Colors.ink3)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            commentsCard
         }
     }
 
-    /// The link, an "Open page" arrow, and a big "Copy link" under it (WAG-399, design A).
-    private func linkCard(_ share: CaseShare) -> some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "link").font(.system(size: 12)).foregroundColor(Theme.Colors.ink3)
-                    .accessibilityHidden(true)
-                Text(share.url)
-                    .knockTextStyle(Theme.Typography.monoMeta12w400)
-                    .foregroundColor(Theme.Colors.ink)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                ShareIconButton(symbol: "arrow.up.right", help: "Open page") { Task { await model.openPage() } }
-                    .disabled(model.isBusy)
-            }
-            .padding(.vertical, 8)
-            .padding(.leading, 12)
-            .padding(.trailing, 8)
-            .background(Theme.Colors.list)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.Colors.line, lineWidth: 1))
-            Button { model.copyLink() } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: model.copied ? "checkmark" : "doc.on.doc").font(.system(size: 12))
-                    Text(model.copied ? "Copied" : "Copy link").knockTextStyle(Theme.Typography.buttonSm12_5w600)
-                }
-                .foregroundColor(Theme.Colors.win)
-                .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
-            }
-            .buttonStyle(SettingsButtonStyle(kind: .primary))
-            .keyboardShortcut(.defaultAction)
-            .animation(.easeOut(duration: 0.15), value: model.copied)
-        }
-    }
-
-    /// Three rows in one card: who can read, comments (a toggle), the comment count (WAG-399).
-    private func rowsCard(_ share: CaseShare) -> some View {
+    /// The comments switch and the count (WAG-399), kept from the old sheet.
+    private var commentsCard: some View {
         let closed = model.commentsClosed
         return VStack(spacing: 0) {
-            ShareRow(
-                symbol: share.mode == .link ? "globe" : "person.2", title: "Who can read",
-                subtitle: ShareSheetLogic.audienceSubtitle(share), action: model.isBusy ? nil : { model.beginChangeAudience() },
-                trailing: { ShareRowTrailing(text: "Change") })
-            Divider().overlay(Theme.Colors.line)
             ShareRow(
                 symbol: "bubble.left", title: "Comments", subtitle: ShareSheetLogic.commentsSubtitle(closed: closed), action: nil,
                 trailing: {
@@ -365,17 +376,31 @@ struct ShareSheetView: View {
         HStack(spacing: 8) {
             if model.needsSignIn {
                 SignInFooter(connect: model.connect, onClose: onClose)
-            } else if model.isShared && model.isChangingAudience {
-                Spacer(minLength: 0)
-                SettingsSecondaryButton(title: "Cancel", shortcut: .cancelAction) { model.cancelChangeAudience() }
-                SettingsPrimaryButton(title: model.isBusy ? "Saving..." : "Save", minWidth: 72, shortcut: .defaultAction) {
-                    Task { await model.saveChangeAudience() }
-                }
-                .disabled(!model.canSaveChange)
             } else if model.isShared {
                 StopSharingButton(isBusy: model.isBusy || !model.canStop) { confirmsStop = true }
                 Spacer(minLength: 0)
+                ShareIconButton(symbol: "arrow.up.right", help: "Open page") { Task { await model.openPage() } }
+                    .disabled(model.isBusy)
                 SettingsSecondaryButton(title: "Done", shortcut: .cancelAction, action: onClose)
+                if model.isPersonal, !(model.state.share?.links.isEmpty ?? true) {
+                    // Each person has their own link in their row. A link of the case alone would not let anyone answer.
+                } else {
+                    Button { model.copyLink() } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: model.copied ? "checkmark" : "link").font(.system(size: 12))
+                            Text(model.copied ? "Copied" : "Copy link").knockTextStyle(Theme.Typography.buttonSm12_5w600)
+                        }
+                        .foregroundColor(Theme.Colors.win)
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: 32)
+                    }
+                    .buttonStyle(SettingsButtonStyle(kind: .primary))
+                    .keyboardShortcut(.defaultAction)
+                    .pointerCursor()
+                }
+            } else if !model.state.enabled || model.needsSignIn {
+                Spacer(minLength: 0)
+                SettingsSecondaryButton(title: "Cancel", shortcut: .cancelAction, action: onClose)
             } else {
                 Spacer(minLength: 0)
                 SettingsSecondaryButton(title: "Cancel", shortcut: .cancelAction, action: onClose)
@@ -383,9 +408,11 @@ struct ShareSheetView: View {
                     title: ShareSheetLogic.primaryTitle(busy: model.isBusy, problem: model.problem), minWidth: 72,
                     shortcut: .defaultAction
                 ) { Task { await model.share() } }
-                    .disabled(!model.canShare)
+                    .disabled(!model.canShareList)
             }
         }
+        .padding(.top, 12)
+        .overlay(alignment: .top) { Divider().overlay(Theme.Colors.line) }
     }
 }
 
@@ -595,39 +622,119 @@ private struct StopSharingButton: View {
     }
 }
 
-/// One of the two audience choices: the chosen row has a soft honey fill, the row under the pointer a light one.
-private struct ShareChoiceRow: View {
+/// WAG-426: one person in the list: a letter, the name, a status line and a control at the end.
+private struct PersonLine<Trailing: View>: View {
+    let initial: String
     let title: String
-    let detail: String
-    let isChosen: Bool
-    let action: () -> Void
-    @State private var isHovered = false
+    let titleNote: String?
+    let status: (text: String, picked: Bool)
+    let isWaiting: Bool
+    @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: isChosen ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 14))
-                    .foregroundColor(isChosen ? Theme.Colors.honey600 : Theme.Colors.ink3)
-                    .contentTransition(.symbolEffect(.replace))
-                VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 10) {
+            Text(initial)
+                .knockTextStyle(Theme.Typography.caption13w500)
+                .foregroundColor(Theme.Colors.ink2)
+                .frame(width: 28, height: 28)
+                .background(Theme.Colors.side)
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 0) {
                     Text(title).knockTextStyle(Theme.Typography.rowTitle13_5w600).foregroundColor(Theme.Colors.ink)
-                    Text(detail).knockTextStyle(Theme.Typography.body12_5w400).foregroundColor(Theme.Colors.ink3)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let titleNote { Text(titleNote).knockTextStyle(Theme.Typography.body13w400).foregroundColor(Theme.Colors.ink3) }
                 }
-                Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    if isWaiting { WaitingRing() }
+                    Text(status.text)
+                        .knockTextStyle(Theme.Typography.body12_5w400)
+                        .foregroundColor(status.picked ? Theme.Colors.ok : (isWaiting ? Theme.Colors.honey600 : Theme.Colors.ink3))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 12).fill(isChosen ? Theme.Colors.honeySoft : (isHovered ? Theme.Colors.list : Color.clear)))
-            .contentShape(RoundedRectangle(cornerRadius: 12))
+            Spacer(minLength: 8)
+            trailing()
         }
-        .buttonStyle(.plain)
-        .animation(.easeOut(duration: 0.12), value: isHovered)
-        .animation(.easeOut(duration: 0.12), value: isChosen)
-        .onHover { isHovered = $0 }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A waiting reviewer: a dot with a ring that grows and fades (1.4 s). Nothing else moves. Still when Reduce Motion is on.
+private struct WaitingRing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var grow = false
+
+    var body: some View {
+        ZStack {
+            if !reduceMotion {
+                Circle()
+                    .fill(Theme.Colors.honey600)
+                    .frame(width: 6, height: 6)
+                    .scaleEffect(grow ? 2.6 : 1)
+                    .opacity(grow ? 0 : 0.6)
+            }
+            Circle().fill(Theme.Colors.honey600).frame(width: 6, height: 6)
+        }
+        .frame(width: 10, height: 10)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { grow = true }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The small text-and-chevron label of a menu button.
+private struct MenuCaption: View {
+    let text: String
+    var highlighted = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(text).knockTextStyle(highlighted ? Theme.Typography.rowTitle13_5w600 : Theme.Typography.caption13w500)
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+        }
+        .foregroundColor(highlighted ? Theme.Colors.ink : Theme.Colors.ink2)
+        .padding(.vertical, 5)
+        .padding(.horizontal, 8)
+        .background(highlighted ? Theme.Colors.honeySoft : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .contentShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// The role menu of a person: "Can answer", "Must review" and "Remove".
+private struct RoleMenu: View {
+    @Binding var role: PersonRole
+    let label: String
+    let canRemove: Bool
+    let onRemove: (() -> Void)?
+
+    var body: some View {
+        Menu {
+            Button { role = .answer } label: { item("Can answer", on: role == .answer) }
+            Button { role = .review } label: { item("Must review", on: role == .review) }
+            if canRemove, let onRemove {
+                Divider()
+                Button("Remove", role: .destructive, action: onRemove)
+            }
+        } label: {
+            MenuCaption(text: role.title, highlighted: role == .review)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
         .pointerCursor()
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)
+        .accessibilityLabel(label)
+        .accessibilityValue(role.title)
+    }
+
+    private func item(_ title: String, on: Bool) -> some View {
+        if on { return AnyView(Label(title, systemImage: "checkmark")) }
+        return AnyView(Text(title))
     }
 }
 
