@@ -192,9 +192,9 @@ enum ShareSheetLogic {
     // MARK: WAG-427: Anyone with the link
 
     static let openLinkTitle = "Anyone with the link"
-    static let openLinkNote = "No sign-in. The page cannot tell who answers."
-    /// The page cannot tell who answered, so nobody can be marked "Must review" in this mode.
-    static let openLinkRuleLine = "Anyone with the link can pick. The first pick decides."
+    static let openLinkNote = "Anyone who opens the link can sign in and answer."
+    /// No list of people in this mode, so nobody is marked "Must review". Answers still need sign-in (relay mayAnswer).
+    static let openLinkRuleLine = "Anyone who signs in can pick. The first pick decides."
 }
 
 /// WAG-427: the three choices of the access row.

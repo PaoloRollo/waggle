@@ -26,7 +26,7 @@ struct WAG427Tests {
     @Test func theOpenLinkRuleLineSaysTheFirstPickDecides() {
         let m = model()
         m.setAccess(SheetAccess.openLink)
-        #expect(m.ruleLine == "Anyone with the link can pick. The first pick decides.")
+        #expect(m.ruleLine == "Anyone who signs in can pick. The first pick decides.")
         #expect(!m.showsRule)
         #expect(!ShareSheetLogic.openLinkRuleLine.contains("\u{2014}"))
         #expect(!ShareSheetLogic.openLinkNote.contains("\u{2014}"))
