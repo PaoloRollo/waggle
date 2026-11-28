@@ -141,7 +141,7 @@ struct ShareSheetView: View {
     /// Invite field, who has access, the people with a role each, the rule, the line in words, the comments, the footer.
     private var peopleBody: some View {
         VStack(alignment: .leading, spacing: 14) {
-            inviteRow
+            if !model.isOpenLink { inviteRow }
             if let problem = model.inviteProblem {
                 Text(problem)
                     .knockTextStyle(Theme.Typography.body12_5w400)
@@ -232,9 +232,11 @@ struct ShareSheetView: View {
     }
 
     private var accessRow: some View {
-        let personal = model.isPersonal
+        let access = model.access
+        let personal = access == .personal
+        let open = access == .openLink
         return HStack(spacing: 10) {
-            Image(systemName: personal ? "key" : "lock")
+            Image(systemName: open ? "globe" : (personal ? "key" : "lock"))
                 .font(.system(size: 13))
                 .foregroundColor(Theme.Colors.ink2)
                 .frame(width: 28, height: 28)
@@ -242,17 +244,18 @@ struct ShareSheetView: View {
                 .clipShape(Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(personal ? "Personal links" : "Only people invited")
+                Text(open ? ShareSheetLogic.openLinkTitle : (personal ? "Personal links" : "Only people invited"))
                     .knockTextStyle(Theme.Typography.rowTitle13_5w600).foregroundColor(Theme.Colors.ink)
-                Text(personal ? "No sign-in. A forwarded link answers as that person." : "They sign in with email or Google.")
+                Text(open ? ShareSheetLogic.openLinkNote : (personal ? "No sign-in. A forwarded link answers as that person." : "They sign in with email or Google."))
                     .knockTextStyle(Theme.Typography.body12_5w400).foregroundColor(Theme.Colors.ink3)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             if !model.isShared {
                 Menu {
-                    Button { model.setAccess(.signedIn) } label: { menuLabel("Only people invited", on: !personal) }
-                    Button { model.setAccess(.personalLink) } label: { menuLabel("Personal links", on: personal) }
+                    Button { model.setAccess(SheetAccess.invited) } label: { menuLabel("Only people invited", on: access == .invited) }
+                    Button { model.setAccess(SheetAccess.personal) } label: { menuLabel("Personal links", on: personal) }
+                    Button { model.setAccess(SheetAccess.openLink) } label: { menuLabel(ShareSheetLogic.openLinkTitle, on: open) }
                 } label: {
                     MenuCaption(text: "Change")
                 }
