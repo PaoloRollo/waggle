@@ -221,6 +221,7 @@ struct ShareSheetView: View {
                 .foregroundColor(Theme.Colors.ink3)
                 .padding(.bottom, 2)
             accessRow
+            if model.pendingAccess != nil { switchBox }
             Divider().overlay(Theme.Colors.line).padding(.vertical, 2)
             PersonLine(
                 initial: "S", title: "Simone", titleNote: " (you)", status: ("Shares the case", false), isWaiting: false,
@@ -251,7 +252,7 @@ struct ShareSheetView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            if !model.isShared {
+            do {
                 Menu {
                     Button { model.setAccess(SheetAccess.invited) } label: { menuLabel("Only people invited", on: access == .invited) }
                     Button { model.setAccess(SheetAccess.personal) } label: { menuLabel("Personal links", on: personal) }
@@ -266,6 +267,49 @@ struct ShareSheetView: View {
             }
         }
         .frame(minHeight: 44)
+    }
+
+    /// WAG-428: the switch on a live share. One line says what it does, then "Switch" or "Cancel".
+    private var switchBox: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let line = model.switchLine {
+                Text(line)
+                    .knockTextStyle(Theme.Typography.body12_5w400)
+                    .foregroundColor(Theme.Colors.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("share-switch-line")
+            }
+            if let placeholder = model.switchFieldPlaceholder {
+                TextField(placeholder, text: $model.switchText)
+                    .textFieldStyle(.plain)
+                    .knockTextStyle(Theme.Typography.body13w400)
+                    .foregroundColor(Theme.Colors.ink)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 36)
+                    .background(Theme.Colors.list)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.Colors.line, lineWidth: 1))
+                    .onSubmit { Task { await model.confirmSwitch() } }
+                    .accessibilityLabel(placeholder)
+            }
+            HStack(spacing: 8) {
+                Button { Task { await model.confirmSwitch() } } label: {
+                    Text("Switch")
+                        .knockTextStyle(Theme.Typography.buttonSm12_5w600)
+                        .foregroundColor(model.canConfirmSwitch ? Theme.Colors.ink : Theme.Colors.ink3)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 32)
+                        .background(model.canConfirmSwitch ? Theme.Colors.honeySoft : Theme.Colors.side)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.canConfirmSwitch)
+                .pointerCursor()
+                QuietTextButton(title: "Cancel") { model.cancelSwitch() }
+            }
+        }
+        .padding(.leading, 38)
+        .padding(.bottom, 4)
     }
 
     private func menuLabel(_ title: String, on: Bool) -> some View {

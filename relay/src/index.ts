@@ -643,15 +643,17 @@ function parseDecision(v: unknown): Decision | null {
 
 // One change of a case by its owner: the audience, the ask, the decision, closed comments. Any mix of them.
 async function patchCase(env: Env, request: Request, c: CaseRow): Promise<Response> {
-  const b = await body<{ mode?: unknown; emails?: unknown; ask?: unknown; round_seq?: unknown; status?: unknown; decided?: unknown; comments_closed?: unknown; answer_mode?: unknown; people?: unknown; reviewers?: unknown; decision_rule?: unknown }>(request);
+  const b = await body<{ mode?: unknown; emails?: unknown; ask?: unknown; round_seq?: unknown; status?: unknown; decided?: unknown; comments_closed?: unknown; answer_mode?: unknown; people?: unknown; remove_people?: unknown; reviewers?: unknown; decision_rule?: unknown }>(request);
   const rule = ruleOf(b.decision_rule);
   const audience = b.mode !== undefined || b.emails !== undefined;
   const answerMode = answerModeOf(b.answer_mode);
   const answering = answerMode !== undefined || b.people !== undefined;
+  // WAG-428: the names whose personal link is cancelled. The link, the sessions it opened and the reviewer row go. The picks stay.
+  const removed = b.remove_people === undefined ? [] : peopleOf(b.remove_people).map((n) => n.toLowerCase());
   const ask = b.ask === undefined || b.ask === null ? null : askOf(b.ask);
   if (b.status !== undefined && b.status !== "open" && b.status !== "decided") throw new HttpError(400, 'status is "open" or "decided"');
   if (b.comments_closed !== undefined && typeof b.comments_closed !== "boolean") throw new HttpError(400, "comments_closed must be true or false");
-  if (!audience && !answering && !ask && rule === undefined && b.reviewers === undefined && b.status === undefined && b.comments_closed === undefined) throw new HttpError(400, "Send a mode, a list of emails, an ask, a status or comments_closed");
+  if (!audience && !answering && removed.length === 0 && !ask && rule === undefined && b.reviewers === undefined && b.status === undefined && b.comments_closed === undefined) throw new HttpError(400, "Send a mode, a list of emails, an ask, a status or comments_closed");
 
   const statements: D1PreparedStatement[] = [];
   let reply: Record<string, unknown> = { id: c.id };
@@ -668,6 +670,16 @@ async function patchCase(env: Env, request: Request, c: CaseRow): Promise<Respon
     if (next === "signed_in") statements.push(env.DB.prepare("DELETE FROM person_links WHERE case_id = ?").bind(c.id), env.DB.prepare("DELETE FROM sessions WHERE case_id = ? AND person = 1").bind(c.id));
     links = people.length ? await personLinks(env, c.id, people) : undefined;
     reply = { ...reply, answer_mode: next, ...(links ? { links } : {}) };
+  }
+  if (removed.length > 0) {
+    if ((answerMode ?? c.answer_mode ?? "signed_in") !== "personal_link") throw new HttpError(400, "Only a case with personal links has a link to cancel");
+    if (peopleOf(b.people).some((n) => removed.includes(n.toLowerCase()))) throw new HttpError(400, "A person cannot get a link and lose it in one change");
+    const marks = removed.map(() => "?").join(", ");
+    statements.push(
+      env.DB.prepare(`DELETE FROM person_links WHERE case_id = ? AND lower(name) IN (${marks})`).bind(c.id, ...removed),
+      env.DB.prepare(`DELETE FROM sessions WHERE case_id = ? AND person = 1 AND lower(name) IN (${marks})`).bind(c.id, ...removed),
+    );
+    reply = { ...reply, removed_people: removed };
   }
   let finalEmails: string[] | null = null;
   if (audience) {
@@ -694,14 +706,14 @@ async function patchCase(env: Env, request: Request, c: CaseRow): Promise<Respon
     statements.push(env.DB.prepare("UPDATE cases SET decision_rule = ? WHERE id = ?").bind(rule, c.id));
     reply = { ...reply, decision_rule: rule };
   }
-  if (b.reviewers !== undefined || audience || answering) {
+  if (b.reviewers !== undefined || audience || answering || removed.length > 0) {
     const answerNow = (reply.answer_mode as "signed_in" | "personal_link" | undefined) ?? c.answer_mode ?? "signed_in";
     const modeNow = (reply.mode as string | undefined) ?? c.mode;
     const emailsNow = finalEmails ?? (await env.DB.prepare("SELECT email FROM case_emails WHERE case_id = ?").bind(c.id).all<{ email: string }>()).results.map((r) => r.email);
     let peopleNow: string[] = [];
     if (answerNow === "personal_link") {
       const kept = answering && c.answer_mode !== "personal_link" ? [] : (await env.DB.prepare("SELECT name FROM person_links WHERE case_id = ?").bind(c.id).all<{ name: string }>()).results.map((r) => r.name);
-      peopleNow = [...new Map([...kept, ...(links?.map((l) => l.name) ?? [])].map((n) => [n.toLowerCase(), n])).values()];
+      peopleNow = [...new Map([...kept, ...(links?.map((l) => l.name) ?? [])].map((n) => [n.toLowerCase(), n])).values()].filter((n) => !removed.includes(n.toLowerCase()));
     }
     const next =
       b.reviewers !== undefined
@@ -738,7 +750,7 @@ async function patchCase(env: Env, request: Request, c: CaseRow): Promise<Respon
     const invites = await invite(env, c, added);
     reply = { ...reply, invited: invites.sent, invites };
   }
-  if ((audience || answering || rule !== undefined || b.reviewers !== undefined) && !ask && b.status === undefined && b.comments_closed === undefined) return json(reply);
+  if ((audience || answering || removed.length > 0 || rule !== undefined || b.reviewers !== undefined) && !ask && b.status === undefined && b.comments_closed === undefined) return json(reply);
   const now = await env.DB.prepare("SELECT status, comments_closed FROM cases WHERE id = ?").bind(c.id).first<{ status: string; comments_closed: number }>();
   return json({ ...reply, status: now?.status ?? "open", comments_closed: !!now?.comments_closed });
 }

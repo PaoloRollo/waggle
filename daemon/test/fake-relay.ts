@@ -406,6 +406,11 @@ export class FakeRelay {
       if (Array.isArray(body?.reviewers)) c.reviewers = (body.reviewers as unknown[]).map((r) => String(r).toLowerCase());
       if (body?.decision_rule === "any" || body?.decision_rule === "all") c.rule = body.decision_rule;
       if (answerMode === "signed_in") c.people.clear();
+      // WAG-428: cancel one personal link: the token stops, as in the relay.
+      if (Array.isArray(body?.remove_people)) {
+        const gone = (body.remove_people as unknown[]).map((n) => String(n).toLowerCase());
+        for (const [t, n] of c.people) if (gone.includes(n.toLowerCase())) c.people.delete(t);
+      }
       const links = answerMode === "personal_link" && Array.isArray(body?.people) ? this.linksFor(c, (body.people as unknown[]).filter((n): n is string => typeof n === "string")) : undefined;
       return json({ id: c.id, mode: c.mode, answer_mode: c.answerMode, ...(links ? { links } : {}), emails: c.emails, invited: c.emails.length, invites: this.invites ?? { sent: c.emails.length, failed: 0, limited: 0 } });
     }

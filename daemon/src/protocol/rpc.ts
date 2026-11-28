@@ -931,6 +931,8 @@ export const SharingUpdateParams = z
     emails: z.array(z.string().max(200)).max(50).optional(),
     answer_mode: SharingAnswerMode.optional(),
     people: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+    // WAG-428: the people whose personal link is cancelled. They leave the list of people and the reviewers.
+    remove_people: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
     // WAG-426: the people who must review (the emails or names on the list) and the rule for two or more.
     reviewers: ReviewerList.optional(),
     decision_rule: DecisionRule.optional(),

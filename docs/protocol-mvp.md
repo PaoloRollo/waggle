@@ -2424,6 +2424,12 @@ round. Nothing here makes a call when Sharing is off.
     and `decision_rule`; `SharingState` adds `review: { state, rule, reviewers: [{ key, name, option, body, picked_at }] }`. `key` is the full email or link name: the Mac matches a person to a pick by it.
     With a `met` verdict from two or more reviewers, the reply text lists every counted reviewer: name, pick and note. The page state
     adds `review.viewer_decides` (false for a person who is not a reviewer).
+- Change access on a live share (WAG-428): the owner changes who has access, and removes a person, without stopping the share. The case keeps its one id and its one page link.
+  - `sharing.update` adds `remove_people?: string[]` (names, at most 20). The daemon sends it to the relay as `remove_people`, drops each name from its own list of
+    links in the Keychain item `relay-links.<relay id>`, and drops the name from the reviewers. It is an error when the share does not use personal links, or when a name is
+    also in `people`. A switch to `personal_link` sends `people` (one new link for each person, saved in the Keychain). A switch away from `personal_link` cancels every link and deletes the Keychain item.
+  - Relay: `PATCH /api/cases/<id>` takes `remove_people: string[]`. It deletes the `person_links` row of each name (the link answers 410 from then on) and the `sessions` of that person, so the person can no longer answer, comment or open the case (their old cookie is an unknown viewer: 401). It also drops the name from `case_reviewers`. A name with no link is ignored. The reply adds `removed_people`. No migration: the tables of 0008 and 0010 are enough. Picks already made stay with their author names, and the rule is read again at the next `GET .../comments`.
+  - A removed signed-in person: `PATCH` with a shorter `emails` list. The relay already refused an answer from an email that is not on the list. The daemon now fetches the verdict at the end of `sharing.update` when the share has reviewers, so a change that meets the rule (the last waiting reviewer left) makes the reply and wakes the agent once.
 
 ## Events (`events.subscribe`)
 
