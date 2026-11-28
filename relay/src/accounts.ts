@@ -52,6 +52,9 @@ export const LIMITS = {
   guestsPerIp: 20,
   commentsPerPersonHour: 60,
   commentsPerCase: 2000,
+  answersPerPersonHour: 20,
+  answersPerCase: 100,
+  peoplePerCase: 20,
   approvePerIp: 30,
 };
 

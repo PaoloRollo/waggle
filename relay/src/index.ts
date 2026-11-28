@@ -115,10 +115,11 @@ type CaseRow = {
   status?: "open" | "decided";
   decided?: string | null;
   comments_closed?: number;
+  answer_mode?: "signed_in" | "personal_link";
 };
 
 async function loadCase(env: Env, id: string): Promise<CaseRow> {
-  const row = await env.DB.prepare("SELECT id, title, mode, repo, ask, owner_user_id, status, decided, comments_closed FROM cases WHERE id = ?").bind(id).first<CaseRow>();
+  const row = await env.DB.prepare("SELECT id, title, mode, repo, ask, owner_user_id, status, decided, comments_closed, answer_mode FROM cases WHERE id = ?").bind(id).first<CaseRow>();
   if (!row) throw new HttpError(404, "No such case");
   return row;
 }
@@ -221,6 +222,8 @@ async function app(request: Request, env: Env, url: URL): Promise<Response> {
     return consumeSignInLink(env, r[1], r[2]);
   }
 
+  if (m === "GET" && (r = p.match(/^\/p\/([a-z0-9]+)\/([A-Za-z0-9_-]+)$/))) return consumePersonalLink(env, r[1], r[2]);
+
   if (m === "POST" && p === "/api/cases") return createCase(env, request);
 
   // One comment: resolve or reopen its thread.
@@ -276,8 +279,11 @@ async function app(request: Request, env: Env, url: URL): Promise<Response> {
         .all();
       // The state of every resolved thread comes with each answer, so the Mac sees a resolve made on the page.
       const resolved = await env.DB.prepare("SELECT id, resolved_at, resolved_by FROM comments WHERE case_id = ? AND resolved_at IS NOT NULL").bind(id).all();
+      // Every answer comes each time (a case keeps 100 at most). The Mac keeps each id once.
+      const answers = await env.DB.prepare("SELECT * FROM answers WHERE case_id = ? ORDER BY created_at, id").bind(id).all();
       return json({
         comments: rows.results.map((row) => publicComment(row)),
+        answers: answers.results.map((row) => publicAnswer(row, true)),
         resolved: resolved.results,
         case: { status: c.status ?? "open", comments_closed: !!c.comments_closed },
       });
@@ -293,6 +299,12 @@ async function app(request: Request, env: Env, url: URL): Promise<Response> {
       await requireFreeGuestName(env, c, n);
       const cookie = await startSession(env, id, { kind: "guest", name: n, email: null });
       return json({ viewer: { kind: "guest", name: n } }, 200, { "set-cookie": cookie });
+    }
+    case "POST /answers": {
+      if (!sameOrigin(env, request)) throw new HttpError(403, "Wrong origin");
+      const v = await reader(env, request, c);
+      if (!v) throw new HttpError(401, "Open your link, or sign in, to answer");
+      return addAnswer(env, request, c, v);
     }
     case "POST /comments": {
       // The owner's Mac posts replies with the owner key or the device token: as the owner, or as the agent.
@@ -328,6 +340,115 @@ async function requireFreeGuestName(env: Env, c: CaseRow, name: string): Promise
   }
   const listed = await env.DB.prepare("SELECT 1 FROM case_emails WHERE case_id = ? AND email = ?").bind(c.id, n).first();
   if (listed) throw taken;
+}
+
+// --- answers (WAG-420) ---
+
+// An answer on the page. The email is for the case owner only (the Mac), like a comment.
+function publicAnswer(row: Record<string, unknown>, showEmail: boolean): Record<string, unknown> {
+  const email = typeof row.author_email === "string" ? row.author_email : null;
+  const name = !showEmail && email && row.author_name === email ? email.split("@")[0] : row.author_name;
+  return { id: row.id, round_seq: row.round_seq, option: row.option ?? null, body: row.body ?? null, author_kind: row.author_kind, author_name: name, author_email: showEmail ? email : null, created_at: row.created_at };
+}
+
+// Who may answer: "Only people invited" = a signed-in person on the list of emails. "Personal links" = a person who
+// opened their own link. The owner answers on the Mac. A guest who only typed a name never answers.
+async function mayAnswer(env: Env, c: CaseRow, v: Viewer | null): Promise<boolean> {
+  if (!v) return false;
+  if (c.answer_mode === "personal_link") return v.kind === "guest" && v.personal === true;
+  if (v.kind !== "member" || !v.signedIn || !v.email) return false;
+  return !!(await env.DB.prepare("SELECT 1 FROM case_emails WHERE case_id = ? AND email = ?").bind(c.id, v.email).first());
+}
+
+async function addAnswer(env: Env, request: Request, c: CaseRow, v: Viewer): Promise<Response> {
+  if (!(await mayAnswer(env, c, v))) {
+    throw new HttpError(403, c.answer_mode === "personal_link" ? "Open the personal link the owner sent you to answer." : "Only the people invited can answer. Sign in with your invited email.");
+  }
+  if ((c.status ?? "open") === "decided") throw new HttpError(409, "This ask already has an answer.");
+  const ask = parseAsk(c.ask);
+  if (!ask) throw new HttpError(400, "There is nothing to answer yet.");
+  const b = await body<{ option?: unknown; body?: unknown }>(request);
+  const note = text(b.body, "body", DECISION_NOTE_MAX, false);
+  let option: string | null = null;
+  if (b.option !== undefined && b.option !== null) {
+    option = text(b.option, "option", 80)!;
+    if (!(ask.options ?? []).some((o) => o.title === option)) throw new HttpError(400, "That option is not offered.");
+  }
+  if (option === null && !note) throw new HttpError(400, "Pick an option or write a reply.");
+  await limit(env, `answers:${v.limitKey}`, LIMITS.answersPerPersonHour, 3600_000, "You sent a lot of answers. Try again in a while.");
+  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM answers WHERE case_id = ?").bind(c.id).first<{ n: number }>();
+  if ((count?.n ?? 0) >= LIMITS.answersPerCase) throw new HttpError(429, `This case has reached its limit of ${LIMITS.answersPerCase} answers.`);
+  const last = await env.DB.prepare("SELECT MAX(seq) AS seq FROM rounds WHERE case_id = ?").bind(c.id).first<{ seq: number | null }>();
+  const row = {
+    id: randomToken(9),
+    case_id: c.id,
+    round_seq: last?.seq ?? 0,
+    option,
+    body: note ?? null,
+    author_kind: v.personal ? "person" : "member",
+    author_name: v.name,
+    author_email: v.email,
+    author_user_id: v.userId,
+    author_key: v.limitKey,
+    created_at: Date.now(),
+  };
+  await env.DB.prepare(
+    "INSERT INTO answers (id, case_id, round_seq, option, body, author_kind, author_name, author_email, author_user_id, author_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  )
+    .bind(row.id, row.case_id, row.round_seq, row.option, row.body, row.author_kind, row.author_name, row.author_email, row.author_user_id, row.author_key, row.created_at)
+    .run();
+  return json({ answer: publicAnswer(row, false) }, 201);
+}
+
+const PERSON_NAME_MAX = 60;
+
+function answerModeOf(v: unknown): "signed_in" | "personal_link" | undefined {
+  if (v === undefined) return undefined;
+  if (v !== "signed_in" && v !== "personal_link") throw new HttpError(400, 'answer_mode is "signed_in" or "personal_link"');
+  return v;
+}
+
+// The names of the people who get a personal link. NFKC form and no format characters, like a guest name.
+function peopleOf(v: unknown): string[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) throw new HttpError(400, "people must be a list of names");
+  if (v.length > LIMITS.peoplePerCase) throw new HttpError(400, `${LIMITS.peoplePerCase} people at most`);
+  const names = v.map((x) => {
+    const n = typeof x === "string" ? x.normalize("NFKC").replace(/\p{Cf}/gu, "") : x;
+    return text(n, "person", PERSON_NAME_MAX)!;
+  });
+  if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) throw new HttpError(400, "Two people have the same name");
+  return names;
+}
+
+// One new link for each name (a name that has a link gets a new one: the old link stops). The owner sees the
+// plain link once. Only the hash stays on the relay.
+async function personLinks(env: Env, caseId: string, names: string[]): Promise<{ name: string; url: string }[]> {
+  const out: { name: string; url: string }[] = [];
+  const statements: D1PreparedStatement[] = [];
+  for (const name of names) {
+    const token = randomToken();
+    statements.push(
+      env.DB.prepare("DELETE FROM person_links WHERE case_id = ? AND lower(name) = lower(?)").bind(caseId, name),
+      env.DB.prepare("INSERT INTO person_links (token_hash, case_id, name, created_at) VALUES (?, ?, ?, ?)").bind(await sha256Hex(token), caseId, name, Date.now()),
+    );
+    out.push({ name, url: `${env.APP_ORIGIN}/p/${caseId}/${token}` });
+  }
+  if (statements.length) await env.DB.batch(statements);
+  return out;
+}
+
+async function consumePersonalLink(env: Env, id: string, token: string): Promise<Response> {
+  const row = await env.DB.prepare(
+    "SELECT p.name AS name FROM person_links p JOIN cases c ON c.id = p.case_id WHERE p.token_hash = ? AND p.case_id = ? AND c.answer_mode = 'personal_link' AND c.mode = 'link'",
+  )
+    .bind(await sha256Hex(token), id)
+    .first<{ name: string }>();
+  if (!row) {
+    return new Response(messagePage("This link does not work", "This personal link was replaced or stopped. Ask the person who shared the case for a new one."), { status: 410, headers: authHeaders() });
+  }
+  const cookie = await startSession(env, id, { kind: "guest", name: row.name, email: null, person: true });
+  return new Response(null, { status: 303, headers: { location: `/d/${id}`, "set-cookie": cookie } });
 }
 
 // --- the audience ---
@@ -411,19 +532,35 @@ function parseDecision(v: unknown): Decision | null {
 
 // One change of a case by its owner: the audience, the ask, the decision, closed comments. Any mix of them.
 async function patchCase(env: Env, request: Request, c: CaseRow): Promise<Response> {
-  const b = await body<{ mode?: unknown; emails?: unknown; ask?: unknown; round_seq?: unknown; status?: unknown; decided?: unknown; comments_closed?: unknown }>(request);
+  const b = await body<{ mode?: unknown; emails?: unknown; ask?: unknown; round_seq?: unknown; status?: unknown; decided?: unknown; comments_closed?: unknown; answer_mode?: unknown; people?: unknown }>(request);
   const audience = b.mode !== undefined || b.emails !== undefined;
+  const answerMode = answerModeOf(b.answer_mode);
+  const answering = answerMode !== undefined || b.people !== undefined;
   const ask = b.ask === undefined || b.ask === null ? null : askOf(b.ask);
   if (b.status !== undefined && b.status !== "open" && b.status !== "decided") throw new HttpError(400, 'status is "open" or "decided"');
   if (b.comments_closed !== undefined && typeof b.comments_closed !== "boolean") throw new HttpError(400, "comments_closed must be true or false");
-  if (!audience && !ask && b.status === undefined && b.comments_closed === undefined) throw new HttpError(400, "Send a mode, a list of emails, an ask, a status or comments_closed");
+  if (!audience && !answering && !ask && b.status === undefined && b.comments_closed === undefined) throw new HttpError(400, "Send a mode, a list of emails, an ask, a status or comments_closed");
 
   const statements: D1PreparedStatement[] = [];
   let reply: Record<string, unknown> = { id: c.id };
   let added: string[] = [];
+  let links: { name: string; url: string }[] | undefined;
+  if (answering) {
+    const next = answerMode ?? c.answer_mode ?? "signed_in";
+    const mode = b.mode === undefined ? c.mode : b.mode;
+    if (next === "personal_link" && mode !== "link") throw new HttpError(400, 'Personal links need mode "link"');
+    const people = next === "personal_link" ? peopleOf(b.people) : [];
+    if (next === "personal_link" && answerMode !== undefined && people.length === 0 && (c.answer_mode ?? "signed_in") !== "personal_link") throw new HttpError(400, "List at least one person");
+    statements.push(env.DB.prepare("UPDATE cases SET answer_mode = ? WHERE id = ?").bind(next, c.id));
+    // Back to "Only people invited": the links stop, and the people who came in by a link lose their session.
+    if (next === "signed_in") statements.push(env.DB.prepare("DELETE FROM person_links WHERE case_id = ?").bind(c.id), env.DB.prepare("DELETE FROM sessions WHERE case_id = ? AND person = 1").bind(c.id));
+    links = people.length ? await personLinks(env, c.id, people) : undefined;
+    reply = { ...reply, answer_mode: next, ...(links ? { links } : {}) };
+  }
   if (audience) {
     const mode = b.mode === undefined ? c.mode : b.mode;
     if (mode !== "link" && mode !== "emails") throw new HttpError(400, 'mode is "link" or "emails"');
+    if (mode === "emails" && (answerMode ?? c.answer_mode) === "personal_link") throw new HttpError(400, 'Personal links need mode "link"');
     const current = (await env.DB.prepare("SELECT email FROM case_emails WHERE case_id = ?").bind(c.id).all<{ email: string }>()).results.map((r) => r.email);
     const next = mode === "link" ? [] : b.emails === undefined ? current : emailList(b.emails);
     if (mode === "emails" && next.length === 0) throw new HttpError(400, "List at least one email");
@@ -466,7 +603,7 @@ async function patchCase(env: Env, request: Request, c: CaseRow): Promise<Respon
     const invites = await invite(env, c, added);
     reply = { ...reply, invited: invites.sent, invites };
   }
-  if (audience && !ask && b.status === undefined && b.comments_closed === undefined) return json(reply);
+  if ((audience || answering) && !ask && b.status === undefined && b.comments_closed === undefined) return json(reply);
   const now = await env.DB.prepare("SELECT status, comments_closed FROM cases WHERE id = ?").bind(c.id).first<{ status: string; comments_closed: number }>();
   return json({ ...reply, status: now?.status ?? "open", comments_closed: !!now?.comments_closed });
 }
@@ -486,10 +623,14 @@ async function createCase(env: Env, request: Request): Promise<Response> {
   // A case needs an account: the Mac signs in first (the device flow).
   const owner = await deviceUser(env, request);
   if (!owner) throw new HttpError(401, "Sign in to Waggle first.");
-  const b = await body<{ title?: unknown; mode?: unknown; emails?: unknown; owner_key_hash?: unknown; ask?: unknown; request_id?: unknown }>(request);
+  const b = await body<{ title?: unknown; mode?: unknown; emails?: unknown; owner_key_hash?: unknown; ask?: unknown; request_id?: unknown; answer_mode?: unknown; people?: unknown }>(request);
   const title = text(b.title, "title", 160)!;
+  const answerMode = answerModeOf(b.answer_mode) ?? "signed_in";
+  // Personal links open the page for anyone who holds one, so the page is in link mode.
   const mode = b.mode === undefined ? "link" : b.mode;
   if (mode !== "link" && mode !== "emails") throw new HttpError(400, 'mode is "link" or "emails"');
+  if (answerMode === "personal_link" && mode !== "link") throw new HttpError(400, 'Personal links need mode "link"');
+  const people = answerMode === "personal_link" ? peopleOf(b.people) : [];
   const hash = text(b.owner_key_hash, "owner_key_hash", 64)!;
   if (!/^[0-9a-f]{64}$/.test(hash)) throw new HttpError(400, "owner_key_hash is a SHA-256 hex digest");
   const ask = askOf(b.ask);
@@ -500,8 +641,8 @@ async function createCase(env: Env, request: Request): Promise<Response> {
   // A retried share (the answer was lost) sends the same request_id and gets the same case back.
   const requestId = text(b.request_id, "request_id", 64, false);
   const store = roundStore(env);
-  const made = (row: { id: string; mode: string; repo: string | null }, status: number, invites?: Invites) =>
-    json({ id: row.id, url: `${env.APP_ORIGIN}/d/${row.id}`, mode: row.mode, store: store.kind, repo: row.repo, ...(invites ? { invites } : {}) }, status);
+  const made = (row: { id: string; mode: string; repo: string | null }, status: number, invites?: Invites, links?: { name: string; url: string }[]) =>
+    json({ id: row.id, url: `${env.APP_ORIGIN}/d/${row.id}`, mode: row.mode, store: store.kind, repo: row.repo, answer_mode: answerMode, ...(invites ? { invites } : {}), ...(links ? { links } : {}) }, status);
   const findSame = () =>
     requestId
       ? env.DB.prepare("SELECT id, mode, repo FROM cases WHERE owner_key_hash = ? AND request_id = ?").bind(hash, requestId).first<{ id: string; mode: string; repo: string | null }>()
@@ -514,7 +655,7 @@ async function createCase(env: Env, request: Request): Promise<Response> {
   const repo = await store.createRepo(id);
   try {
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO cases (id, title, mode, owner_key_hash, repo, created_at, ask, request_id, owner_user_id, device_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(
+      env.DB.prepare("INSERT INTO cases (id, title, mode, owner_key_hash, repo, created_at, ask, request_id, owner_user_id, device_label, answer_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(
         id,
         title,
         mode,
@@ -525,6 +666,7 @@ async function createCase(env: Env, request: Request): Promise<Response> {
         requestId,
         owner.id,
         owner.label,
+        answerMode,
       ),
       ...[...new Set(list)].map((e) => env.DB.prepare("INSERT INTO case_emails (case_id, email) VALUES (?, ?)").bind(id, e)),
     ]);
@@ -537,7 +679,8 @@ async function createCase(env: Env, request: Request): Promise<Response> {
   }
   // Each listed person gets one invite mail. A failed mail does not undo the share.
   const invites = mode === "emails" ? await invite(env, { id, title, owner_user_id: owner.id }, list) : { sent: 0, failed: 0, limited: 0 };
-  return made({ id, mode, repo }, 201, invites);
+  const links = answerMode === "personal_link" ? await personLinks(env, id, people) : undefined;
+  return made({ id, mode, repo }, 201, invites, links);
 }
 
 async function addRound(env: Env, request: Request, id: string): Promise<Response> {
@@ -637,6 +780,8 @@ async function state(env: Env, request: Request, c: CaseRow): Promise<Response> 
   )
     .bind(c.id)
     .all<Record<string, unknown>>();
+  const answers = await env.DB.prepare("SELECT * FROM answers WHERE case_id = ? ORDER BY created_at, id").bind(c.id).all<Record<string, unknown>>();
+  const canAnswer = (c.status ?? "open") === "open" && !!parseAsk(c.ask) && (await mayAnswer(env, c, v));
   return json({
     id: c.id,
     title: c.title,
@@ -645,7 +790,9 @@ async function state(env: Env, request: Request, c: CaseRow): Promise<Response> 
     status: c.status ?? "open",
     decided: parseDecision(c.decided),
     comments_closed: !!c.comments_closed,
-    viewer: v ? { kind: v.kind, name: v.name, email: v.email, signed_in: v.signedIn } : null,
+    viewer: v ? { kind: v.kind, name: v.name, email: v.email, signed_in: v.signedIn, personal: v.personal === true, can_answer: canAnswer } : null,
+    answer_mode: c.answer_mode ?? "signed_in",
+    answers: answers.results.map((row) => publicAnswer(row, owner)),
     rounds: withSrc,
     comments: comments.results.map((row) => {
       // The owner and the author of the first comment of a thread may resolve it.
