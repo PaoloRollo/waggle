@@ -465,6 +465,8 @@ struct CompactOptionRow: View {
     var isLimitDimmed = false
     /// The screen on show in a screenshots set is this option's variant (decision record 2026-11-12). It never picks.
     var isOnScreen = false
+    /// What changed against the last round (docs/decisions/2026-12-01-reply-on-top-variant.md, task 2). `nil`: no tag.
+    var change: OptionChange? = nil
     let onSelect: () -> Void
 
     @State private var showsTip = false
@@ -510,6 +512,7 @@ struct CompactOptionRow: View {
         let _ = isSelected ? EvidenceLayoutLog.event("opt.sel", "t=\(Self.stamp()) pos=\(position) tip=\(showsTip)") : ()
         VStack(alignment: .leading, spacing: 0) {
             header
+            if case .changed(let old?) = change { oldTitleLine(old) }
             if isOpen {
                 openBody
             } else {
@@ -629,6 +632,7 @@ struct CompactOptionRow: View {
                     }
                 }
                 if isOnScreen { onScreenChip.fixedSize() }
+                if let change, !(isLocked && isSelected) { changeTag(change).fixedSize() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { titleRoom = $0 }
@@ -908,6 +912,28 @@ struct CompactOptionRow: View {
         .accessibilityLabel("On screen")
     }
 
+    /// "New" and "Changed" in the agent's blue, "Same" in grey.
+    private func changeTag(_ change: OptionChange) -> some View {
+        change == .same
+            ? tag(change.tag, Theme.Colors.ink3, Theme.Colors.side)
+            : tag(change.tag, Theme.Colors.link, Theme.Colors.latestFill)
+    }
+
+    /// The old title struck through, an arrow, and the new title, under the header.
+    private func oldTitleLine(_ old: String) -> some View {
+        CSSText(
+            runs: [
+                .init(text: AgentMarkdown.singleLine(old), color: Theme.Colors.ink3, strikethrough: true),
+                .init(text: " \u{2192} ", color: Theme.Colors.ink3),
+                .init(text: displayedTitle, color: Theme.Colors.ink2),
+            ],
+            size: 12)
+            .padding(.leading, OptionCardStyle.textIndent)
+            .padding(.trailing, OptionCardStyle.sidePadding)
+            .padding(.bottom, isOpen ? 2 : 6)
+            .accessibilityLabel("Was \(AgentMarkdown.singleLine(old))")
+    }
+
     private func tag(_ text: String, _ color: Color, _ fill: Color) -> some View {
         Text(text)
             .knockTextStyle(OptionCardStyle.tag)
@@ -1056,6 +1082,7 @@ struct CalmOptionRowView: View {
     var isOpen = false
     var isOnScreen = false
     let onSelect: () -> Void
+    @Environment(\.optionChanges) private var optionChanges
 
     var body: some View {
         CompactOptionRow(
@@ -1066,7 +1093,8 @@ struct CalmOptionRowView: View {
             facts: option.facts, proPoints: option.proPoints, conPoints: option.conPoints,
             isSelected: isSelected, isRecommended: isRecommended, isLocked: isLocked, isOpen: isOpen,
             isLeaning: isLeaning, isRuledOut: isRuledOut, onLean: onLean, onRuleOut: onRuleOut,
-            isCheckbox: isCheckbox, isLimitDimmed: isLimitDimmed, isOnScreen: isOnScreen, onSelect: onSelect)
+            isCheckbox: isCheckbox, isLimitDimmed: isLimitDimmed, isOnScreen: isOnScreen,
+            change: optionChanges?[option.id], onSelect: onSelect)
     }
 }
 

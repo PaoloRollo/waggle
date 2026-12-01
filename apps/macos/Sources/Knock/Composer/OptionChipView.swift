@@ -81,6 +81,8 @@ struct OptionChipView: View {
                 isCheckbox: isCheckbox, isLimitDimmed: isLimitDimmed, isOpen: isOpen, isOnScreen: isOnScreen, onSelect: onSelect)
             // The older set is the same bar row, dimmed (WAG-336).
             .opacity(isFirstSetRow && !isSelected ? 0.6 : 1)
+            // The older set's rows say nothing about what changed.
+            .transformEnvironment(\.optionChanges) { if isFirstSetRow { $0 = nil } }
         } else {
             classicBody
         }

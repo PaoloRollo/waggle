@@ -15,14 +15,19 @@ enum DoneNote {
 /// the decision in place.
 struct EarlierDecisionFold<Content: View>: View {
     var title = "Earlier decision"
+    /// Set when a control outside the fold opens it too ("Pick an option", task 3). `nil`: the fold keeps its own state.
+    var openState: Binding<Bool>? = nil
     @ViewBuilder let content: () -> Content
-    @State private var isOpen = false
+    @State private var ownOpen = false
+    private var isOpen: Bool { openState?.wrappedValue ?? ownOpen }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Button {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { isOpen.toggle() }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+                    if let openState { openState.wrappedValue.toggle() } else { ownOpen.toggle() }
+                }
             } label: {
                 HStack(spacing: 5) {
                     Text(title)
@@ -45,23 +50,6 @@ struct EarlierDecisionFold<Content: View>: View {
             .accessibilityLabel(title)
             .accessibilityValue(isOpen ? "open" : "folded")
             if isOpen { content() }
-        }
-    }
-}
-
-/// The agent's latest message of a message-only update (WAG-337): same place and size as the done note,
-/// with the time above it. Not green and not closing. It reads at body size, like a reply in a thread: it holds
-/// the agent's full message, which can be long (WAG-393).
-struct LatestMessageNote: View {
-    let note: MessageOnlyUpdate
-    let width: AskHeaderWidth
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Latest from the agent · \(KnockDateFormat.shortTime(from: note.at))")
-                .knockTextStyle(Theme.Typography.recommendLine12w400)
-                .foregroundColor(Theme.Colors.ink3)
-            AgentMarkdownText(text: note.message, style: Theme.Typography.body13w400, showsSources: true)
         }
     }
 }

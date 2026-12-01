@@ -762,6 +762,8 @@ New proposal with an update (HAIL-108, operator decision D):
   case's `options`, `recommendation` and `recommendation_why` are always the newest set.
   `Case.first_options` and `first_recommendation` are set 0 (equal to the newest until an update
   sends options). `Case.options_updated_at` is when the newest set arrived with an update, or null.
+  `Case.prior_options` is the set right before the newest (`[]` while set 0 is the newest). The app
+  compares it with `options` to say what changed in the round (docs/decisions/2026-12-01-reply-on-top-variant.md).
 - A reply's `choice` is validated: the newest set wins, an id only the first set has is accepted as
   a first-set choice, and an id in neither is rejected (error -32009, no reply stored). A case that
   never had options accepts any text. `reply.submit` and `reply.replace` take an optional

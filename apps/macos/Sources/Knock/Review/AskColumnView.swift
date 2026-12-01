@@ -94,9 +94,18 @@ struct AskColumnView: View {
         .coachMarkAnchor(.options)
     }
 
-    /// The message-only update with the agent's full text (WAG-393).
-    private var messageNote: MessageOnlyUpdate? {
-        knockCase.messageOnlyUpdate?.fullText(from: messages, after: knockCase.latestReplyAtDate)
+    /// The message-only update with the agent's full text (WAG-393), or a round whose options did not change: the
+    /// "Same choice as before" note (docs/decisions/2026-12-01-reply-on-top-variant.md).
+    private var messageNote: MessageOnlyUpdate? { knockCase.sameChoiceNote(messages: messages) }
+
+    /// Your last reply and the agent's answer, on top after an update that changed something (task 1).
+    private var replyCard: ReplyOnTop? { knockCase.replyOnTop(messages: messages) }
+
+    /// "Pick an option" opened the folded options of this note (keyed by its time, so a new note folds again).
+    @State private var sameChoiceOpenAt: Date?
+
+    private func sameChoiceOpen(_ note: MessageOnlyUpdate) -> Binding<Bool> {
+        Binding(get: { sameChoiceOpenAt == note.at }, set: { sameChoiceOpenAt = $0 ? note.at : nil })
     }
 
     var body: some View {
@@ -143,6 +152,10 @@ struct AskColumnView: View {
                 DecisionLatestMessage(
                     thread: thread?.model, tab: tab, decisionHeadsWithLatest: decisionHeadsWithLatest,
                     onOpen: { onSelectTab(.conversation) })
+                if let replyCard {
+                    ReplyOnTopCard(reply: replyCard, runtime: thread?.model.runtimeName ?? "Agent")
+                        .padding(.bottom, 12)
+                }
                 RequestContextLine(
                     item: knockCase, client: client, planRounds: planRounds ?? [], viewingRevision: viewingRevision,
                     onSeeRevision: onSeePlanRevision, onOpenCase: onOpenCase)
@@ -152,7 +165,10 @@ struct AskColumnView: View {
                     if let note = knockCase.workingNoteText {
                         WorkingNoteLine(note: note)
                     } else if let update = messageNote {
-                        LatestMessageNote(note: update, width: .narrow)
+                        SameChoiceBanner(
+                            note: update, asked: knockCase.latestReplyMessage,
+                            onPick: update.staysLive ? { sameChoiceOpen(update).wrappedValue = true } : nil,
+                            onKeepTalking: { composer.focusDraftOnOpen = true })
                     } else if AskCrumbs.showsCaseTitle(doc: askDoc?.doc) {
                         AskTitleView(heading: knockCase.roundHeading, title: knockCase.title, width: .narrow)
                     }
@@ -163,6 +179,9 @@ struct AskColumnView: View {
 
                     if knockCase.workingNoteText != nil || messageNote?.staysLive == false {
                         EarlierDecisionFold(title: PreviousAnswer.foldTitle(knockCase, fallback: "Earlier round")) { roundBody }
+                    } else if let note = messageNote, !knockCase.options.isEmpty {
+                        // Nothing changed: the live options fold to one line; "Pick an option" opens them (task 3).
+                        EarlierDecisionFold(title: SameChoiceBanner.foldTitle(knockCase), openState: sameChoiceOpen(note)) { roundBody }
                     } else {
                         roundBody
                     }
@@ -174,6 +193,8 @@ struct AskColumnView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { EvidenceLayoutLog.event("ask.contentHeight", "old=\(scrollContentHeight) new=\($0)"); scrollContentHeight = $0 }
             }
+            // Each option says what changed against the last round (task 2).
+            .environment(\.optionChanges, knockCase.roundChanges?.byOption)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { EvidenceLayoutLog.event("ask.viewportHeight", "old=\(scrollViewportHeight) new=\($0)"); scrollViewportHeight = $0 }
             .overlay(alignment: .bottom) {
                 // Content runs under the dock: a soft fade says there is more (WAG-303, audit F3).
@@ -186,7 +207,9 @@ struct AskColumnView: View {
     }
 
     /// The Decision tab already heads with the agent's newest message, so the latest-message box would repeat it.
-    private var decisionHeadsWithLatest: Bool { knockCase.workingNoteText != nil || messageNote != nil }
+    private var decisionHeadsWithLatest: Bool {
+        knockCase.workingNoteText != nil || messageNote != nil || replyCard != nil
+    }
 
     /// The answer area's side edge outside the prompt bar's own padding, so its content sits 14 in (`.ans`).
     private static let answerSideInset = max(0, Theme.AskDoc.Column.answerSideInset - PromptBarLogic.barPadding)
