@@ -1079,6 +1079,10 @@ struct Case: Codable, Equatable, Sendable, Identifiable {
     /// `knock_update` sends options. An older daemon omits them.
     let firstOptions: [Option]
     let firstRecommendation: String
+    /// The option set right before the newest (docs/decisions/2026-12-01-reply-on-top-variant.md):
+    /// the Decision tab shows what changed against it. Empty while the ask's own set is the newest,
+    /// and from an older daemon.
+    let priorOptions: [Option]
     /// When the newest option set arrived with a `knock_update`; `nil` while the
     /// ask's own set is the newest.
     let optionsUpdatedAt: String?
@@ -1228,6 +1232,7 @@ struct Case: Codable, Equatable, Sendable, Identifiable {
         case questions
         case firstOptions = "first_options"
         case firstRecommendation = "first_recommendation"
+        case priorOptions = "prior_options"
         case optionsUpdatedAt = "options_updated_at"
         case optionsSeq = "options_seq"
         case roundQuestion = "round_question"
@@ -1298,6 +1303,7 @@ struct Case: Codable, Equatable, Sendable, Identifiable {
         options = review.options
         firstOptions = try c.decodeIfPresent([Option].self, forKey: .firstOptions) ?? review.options
         firstRecommendation = try c.decodeIfPresent(String.self, forKey: .firstRecommendation) ?? review.recommendation
+        priorOptions = try c.decodeIfPresent([Option].self, forKey: .priorOptions) ?? []
         optionsUpdatedAt = try c.decodeIfPresent(String.self, forKey: .optionsUpdatedAt)
         optionsSeq = try c.decodeIfPresent(Int.self, forKey: .optionsSeq) ?? 0
         roundQuestion = try c.decodeIfPresent(String.self, forKey: .roundQuestion)
@@ -1373,7 +1379,7 @@ struct Case: Codable, Equatable, Sendable, Identifiable {
         dismissedAt: String? = nil, followsCaseId: String? = nil, replacesCaseId: String? = nil,
         withdrawnAt: String? = nil, doneAt: String? = nil, workingNote: String? = nil, lastCheckAt: String? = nil, sessionCanNudge: Bool? = nil, sessionClientName: String? = nil, sessionEndedAt: String? = nil, taskName: String = "", project: String = "",
         createdAt: String, updatedAt: String, autoDecided: AutoDecided? = nil,
-        firstOptions: [Option]? = nil, firstRecommendation: String? = nil, optionsUpdatedAt: String? = nil,
+        firstOptions: [Option]? = nil, firstRecommendation: String? = nil, priorOptions: [Option] = [], optionsUpdatedAt: String? = nil,
         latestReplyFromFirstOptions: Bool = false,
         plan: PlanInfo? = nil, artifactKind: ArtifactKind? = nil,
         optionsSeq: Int = 0, roundQuestion: String? = nil,
@@ -1402,6 +1408,7 @@ struct Case: Codable, Equatable, Sendable, Identifiable {
         self.options = options
         self.firstOptions = firstOptions ?? options
         self.firstRecommendation = firstRecommendation ?? recommendation
+        self.priorOptions = priorOptions
         self.optionsUpdatedAt = optionsUpdatedAt
         self.latestReplyFromFirstOptions = latestReplyFromFirstOptions
         self.status = status

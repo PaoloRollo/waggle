@@ -102,6 +102,8 @@ struct CasePaneDetailView: View {
     /// Gates the Dismiss confirmation (HAIL-32); non-nil only while that
     /// dialog is on screen.
     @State private var showDismissConfirmation = false
+    /// "Pick an option" opened the folded options of the note at this time (task 3); a newer note folds again.
+    @State private var sameChoiceOpenAt: Date?
     /// The decision column's own width, for the plan page's two columns (WAG-290).
     @State private var decisionHeight: CGFloat = 800
     @State private var decisionWidth: CGFloat = 1200
@@ -548,7 +550,25 @@ struct CasePaneDetailView: View {
     /// The Decision tab already heads with the agent's newest message (a progress note or a message-only update),
     /// so the line above the tabs would repeat it.
     private var decisionHeadsWithLatest: Bool {
-        detail.case.workingNoteText != nil || detail.case.messageOnlyUpdate != nil
+        detail.case.workingNoteText != nil || sameChoiceNote != nil || replyCard != nil
+    }
+
+    /// A message-only update or a round whose options did not change: "Same choice as before"
+    /// (docs/decisions/2026-12-01-reply-on-top-variant.md, task 3).
+    private var sameChoiceNote: MessageOnlyUpdate? { detail.case.sameChoiceNote(messages: detail.messages) }
+
+    /// Your last reply and the agent's answer, on top after an update that changed something (task 1).
+    private var replyCard: ReplyOnTop? { detail.case.replyOnTop(messages: detail.messages) }
+
+    /// The live options fold under a "Same choice as before" note that keeps the round open.
+    private var optionsFoldUnderNote: Bool {
+        guard let note = sameChoiceNote, detail.case.workingNoteText == nil, DoneNote.message(for: detail.case) == nil
+        else { return false }
+        return note.staysLive && !detail.case.options.isEmpty
+    }
+
+    private func sameChoiceOpen(_ note: MessageOnlyUpdate) -> Binding<Bool> {
+        Binding(get: { sameChoiceOpenAt == note.at }, set: { sameChoiceOpenAt = $0 ? note.at : nil })
     }
 
     /// The Conversation tab (C8): earlier requests on top, then the messages and the turn line.
@@ -871,6 +891,10 @@ struct CasePaneDetailView: View {
                 DecisionLatestMessage(
                     thread: thread, tab: columnTab, decisionHeadsWithLatest: decisionHeadsWithLatest,
                     onOpen: { selectTab(.conversation) })
+                if let replyCard {
+                    ReplyOnTopCard(reply: replyCard, runtime: thread?.runtimeName ?? "Agent")
+                        .padding(.bottom, 12)
+                }
                 statusContextLine
                 scrollSections
             }
@@ -878,6 +902,8 @@ struct CasePaneDetailView: View {
                 top: Theme.AskDoc.Column.scrollInset.top, leading: columnLeadingInset, bottom: 20, trailing: Self.columnTrailingInset))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // Each option says what changed against the last round (task 2).
+        .environment(\.optionChanges, detail.case.roundChanges?.byOption)
         .coordinateSpace(name: StickyHeader.space)
         // Explicit, not left to the ScrollView's own ideal size (docs/
         // stories/HAIL-36.md layout bug: the delivered banner + "If it needs
@@ -905,9 +931,18 @@ struct CasePaneDetailView: View {
                     EarlierDecisionFold(title: PreviousAnswer.foldTitle(detail.case, fallback: "Earlier round")) {
                         pageDecision(showsPick: true)
                     }
-                } else if let update = detail.case.messageOnlyUpdate?.fullText(from: detail.messages, after: detail.case.latestReplyAtDate) {
-                    LatestMessageNote(note: update, width: headerWidth)
-                    if update.staysLive {
+                } else if let update = sameChoiceNote {
+                    SameChoiceBanner(
+                        note: update, asked: detail.case.latestReplyMessage,
+                        onPick: optionsFoldUnderNote ? { sameChoiceOpen(update).wrappedValue = true } : nil,
+                        onKeepTalking: { sendFlow.composer.focusDraftOnOpen = true })
+                    if optionsFoldUnderNote {
+                        // Nothing changed: the live round folds to one line; "Pick an option" opens it (task 3).
+                        EarlierDecisionFold(title: SameChoiceBanner.foldTitle(detail.case), openState: sameChoiceOpen(update)) {
+                            pageDecision(showsPick: false)
+                            if showsOptionsInColumn { optionsInColumn }
+                        }
+                    } else if update.staysLive {
                         // A talk reply or a question keeps the round live: the message sits above it (WAG-393).
                         pageDecision(showsPick: false)
                     } else {
@@ -925,7 +960,7 @@ struct CasePaneDetailView: View {
                 }
                 // The options, once, in the column above the answer box (C1, C3): they scroll with the page, so
                 // the pinned bottom holds only the answer box and the send row.
-                if showsOptionsInColumn { optionsInColumn }
+                if showsOptionsInColumn, !optionsFoldUnderNote { optionsInColumn }
                 // The team's comments are in the Comments tab; one line here opens it (WAG-397, as full size).
                 TeamCountLine(model: sharing) { selectTab(.comments) }
                 // A typed answer with no options shows here, where the options would be.
