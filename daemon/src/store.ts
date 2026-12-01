@@ -3740,6 +3740,7 @@ interface CaseRow {
   options_json: string;
   first_options_json: string;
   first_recommendation: string;
+  prior_options_json: string | null;
   options_updated_at: string | null;
   options_seq: number;
   options_question: string | null;
@@ -4163,6 +4164,8 @@ function caseSelectColumns(): string {
         (SELECT ros.seq FROM reply_option_sets ros WHERE ros.reply_id = lr.id) AS latest_reply_option_set_seq,
         COALESCE((SELECT o.options_json FROM option_sets o WHERE o.case_id = c.id AND o.seq = 0), c.options_json) AS first_options_json,
         COALESCE((SELECT o.recommendation FROM option_sets o WHERE o.case_id = c.id AND o.seq = 0), c.recommendation) AS first_recommendation,
+        (SELECT o.options_json FROM option_sets o WHERE o.case_id = c.id
+           ORDER BY o.seq DESC LIMIT 1 OFFSET 1) AS prior_options_json,
         (SELECT MAX(o.created_at) FROM option_sets o WHERE o.case_id = c.id AND o.seq > 0) AS options_updated_at,
         COALESCE((SELECT MAX(o.seq) FROM option_sets o WHERE o.case_id = c.id), 0) AS options_seq,
         (SELECT o.question FROM option_sets o WHERE o.case_id = c.id ORDER BY o.seq DESC LIMIT 1) AS options_question,
@@ -4242,6 +4245,7 @@ function rowToCase(row: CaseRow): Case {
     options: JSON.parse(row.options_json) as Case["options"],
     first_options: JSON.parse(row.first_options_json) as Case["options"],
     first_recommendation: row.first_recommendation,
+    prior_options: row.prior_options_json !== null ? (JSON.parse(row.prior_options_json) as Case["options"]) : [],
     options_updated_at: row.options_updated_at,
     options_seq: row.options_seq,
     round_question: row.options_seq > 0 ? row.options_question : null,

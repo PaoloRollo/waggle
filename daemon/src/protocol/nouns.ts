@@ -635,6 +635,10 @@ export const Case = z.object({
   // under "First options" once an update came.
   first_options: z.array(Option),
   first_recommendation: z.string(),
+  // The option set right before the newest (seq options_seq - 1), or [] while the ask's own set is
+  // the newest. The app compares it with `options` to say what changed in the round (decision
+  // 2026-12-01-reply-on-top-variant).
+  prior_options: z.array(Option).default([]),
   // When the newest option set arrived with a waggle_update, or null while the
   // ask's own set is the newest.
   options_updated_at: z.string().nullable(),

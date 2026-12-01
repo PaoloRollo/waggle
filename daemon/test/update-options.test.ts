@@ -136,6 +136,24 @@ describe("option sets in the store", () => {
     expect(updated.round_question).toBe(message);
   });
 
+  test("prior_options is the set right before the newest, so the app can say what changed", () => {
+    const { store, caseId } = setup();
+    expect(store.getCase(caseId)!.case.prior_options).toEqual([]);
+    store.submitReply(caseId, { idempotency_key: "k1", choice: "a", comments: [], captures: [] });
+    tick();
+    const second = store.updateCase(caseId, { case_id: caseId, message: "New set", options: newOptions, recommendation: "x" })!;
+    expect(second.prior_options).toEqual(ask.options!);
+    store.submitReply(caseId, { idempotency_key: "k2", choice: "x", comments: [], captures: [] });
+    tick();
+    const third = [{ id: "x", title: "Two steps, schema first", label: "Ship the schema, then the UI" }, newOptions[1]!];
+    const after = store.updateCase(caseId, { case_id: caseId, message: "Third set", options: third, recommendation: "x" })!;
+    expect(after.prior_options).toEqual(newOptions);
+    // A message-only update adds no set, so the prior set stays the same.
+    store.submitReply(caseId, { idempotency_key: "k3", message: "why?", comments: [], captures: [] });
+    tick();
+    expect(store.updateCase(caseId, { case_id: caseId, message: "Because" })!.prior_options).toEqual(newOptions);
+  });
+
   test("an update without options leaves the sets alone (old agent path)", () => {
     const { store, caseId } = setup();
     store.submitReply(caseId, { idempotency_key: "k1", choice: "a", comments: [], captures: [] });

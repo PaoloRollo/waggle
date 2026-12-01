@@ -142,6 +142,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -368,6 +369,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -549,6 +551,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -736,6 +739,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -941,6 +945,7 @@
        }
       ],
       "first_recommendation": "x",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -1171,6 +1176,7 @@
        }
       ],
       "first_recommendation": "x",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -1321,6 +1327,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "Nothing here yet. Add your first case.",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -1481,6 +1488,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "Nothing here yet. Add your first case.",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -1669,6 +1677,7 @@
        }
       ],
       "first_recommendation": "approve",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -1885,6 +1894,7 @@
        }
       ],
       "first_recommendation": "approve",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -2082,6 +2092,7 @@
        }
       ],
       "first_recommendation": "Ship with the two small fixes I listed.",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -2285,6 +2296,7 @@
        }
       ],
       "first_recommendation": "Ship with the two small fixes I listed.",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -2475,6 +2487,7 @@
        }
       ],
       "first_recommendation": "ok",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -2683,6 +2696,7 @@
        }
       ],
       "first_recommendation": "ok",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -2888,6 +2902,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -3140,6 +3155,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -3432,6 +3448,18 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [
+       {
+        "id": "a",
+        "label": "People who just installed Waggle",
+        "title": "New users"
+       },
+       {
+        "id": "b",
+        "label": "Teams who share a queue",
+        "title": "Teams"
+       }
+      ],
       "options_updated_at": "<ts>",
       "options_seq": 1,
       "round_question": "Which approach fits?",
@@ -3788,6 +3816,18 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [
+       {
+        "id": "a",
+        "label": "People who just installed Waggle",
+        "title": "New users"
+       },
+       {
+        "id": "b",
+        "label": "Teams who share a queue",
+        "title": "Teams"
+       }
+      ],
       "options_updated_at": "<ts>",
       "options_seq": 1,
       "round_question": "Which approach fits?",
@@ -4176,6 +4216,18 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [
+       {
+        "id": "x",
+        "label": "A step by step wizard",
+        "title": "Wizard"
+       },
+       {
+        "id": "y",
+        "label": "One checklist page",
+        "title": "Checklist"
+       }
+      ],
       "options_updated_at": "<ts>",
       "options_seq": 2,
       "round_question": "Here is the design.",
@@ -4639,6 +4691,18 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [
+       {
+        "id": "x",
+        "label": "A step by step wizard",
+        "title": "Wizard"
+       },
+       {
+        "id": "y",
+        "label": "One checklist page",
+        "title": "Checklist"
+       }
+      ],
       "options_updated_at": "<ts>",
       "options_seq": 2,
       "round_question": "Here is the design.",
@@ -5101,6 +5165,18 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [
+       {
+        "id": "x",
+        "label": "A step by step wizard",
+        "title": "Wizard"
+       },
+       {
+        "id": "y",
+        "label": "One checklist page",
+        "title": "Checklist"
+       }
+      ],
       "options_updated_at": "<ts>",
       "options_seq": 2,
       "round_question": "Here is the design.",
@@ -5557,6 +5633,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "see points",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -5896,6 +5973,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "see points",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -6108,6 +6186,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -6296,6 +6375,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -6516,6 +6596,16 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [
+       {
+        "id": "a",
+        "label": "Compact"
+       },
+       {
+        "id": "b",
+        "label": "Detailed"
+       }
+      ],
       "options_updated_at": "<ts>",
       "options_seq": 1,
       "round_question": "Here is a narrower choice.",
@@ -6776,6 +6866,16 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [
+       {
+        "id": "a",
+        "label": "Compact"
+       },
+       {
+        "id": "b",
+        "label": "Detailed"
+       }
+      ],
       "options_updated_at": "<ts>",
       "options_seq": 1,
       "round_question": "Here is a narrower choice.",
@@ -6986,6 +7086,7 @@
        }
       ],
       "first_recommendation": "approve",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -7202,6 +7303,7 @@
        }
       ],
       "first_recommendation": "approve",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -7417,6 +7519,7 @@
        }
       ],
       "first_recommendation": "approve",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -7625,6 +7728,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -7821,6 +7925,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -8016,6 +8121,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -8204,6 +8310,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -8392,6 +8499,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -8588,6 +8696,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -8797,6 +8906,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -8982,6 +9092,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -9188,6 +9299,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -9415,6 +9527,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -9713,6 +9826,7 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -10035,6 +10149,24 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [
+       {
+        "id": "a",
+        "label": "Compact: one screen, fewer fields",
+        "title": "Compact",
+        "pros": [
+         "Fast"
+        ],
+        "cons": [
+         "Hides billing"
+        ]
+       },
+       {
+        "id": "b",
+        "label": "Detailed: billing and shipping on one page",
+        "title": "Detailed"
+       }
+      ],
       "options_updated_at": "<ts>",
       "options_seq": 1,
       "round_question": "Here is the design.",
@@ -10390,6 +10522,24 @@
        }
       ],
       "first_recommendation": "a",
+      "prior_options": [
+       {
+        "id": "a",
+        "label": "Compact: one screen, fewer fields",
+        "title": "Compact",
+        "pros": [
+         "Fast"
+        ],
+        "cons": [
+         "Hides billing"
+        ]
+       },
+       {
+        "id": "b",
+        "label": "Detailed: billing and shipping on one page",
+        "title": "Detailed"
+       }
+      ],
       "options_updated_at": "<ts>",
       "options_seq": 1,
       "round_question": "Here is the design.",
@@ -10760,6 +10910,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -11031,6 +11182,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -11330,6 +11482,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -11703,6 +11856,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -12037,6 +12191,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -12308,6 +12463,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -12508,6 +12664,7 @@
        }
       ],
       "first_recommendation": "approve",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -12724,6 +12881,7 @@
        }
       ],
       "first_recommendation": "approve",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -12979,6 +13137,7 @@
        }
       ],
       "first_recommendation": "approve",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -13164,6 +13323,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "Hive",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -13330,6 +13490,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "Hive",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
@@ -13495,6 +13656,7 @@
       "options": [],
       "first_options": [],
       "first_recommendation": "Hive",
+      "prior_options": [],
       "options_updated_at": null,
       "options_seq": 0,
       "round_question": null,
