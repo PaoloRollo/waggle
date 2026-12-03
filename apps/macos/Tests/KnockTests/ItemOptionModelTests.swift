@@ -79,7 +79,7 @@ struct ItemOptionModelTests {
         let doc = doc()
         let one = try #require(doc.pointBlock(question: doc.questions[0], point: doc.questions[0].points[0]))
         #expect(one.label == "RECOMMENDED · 2" && one.title == "Cards")
-        #expect(one.note == "People scan cards faster." && one.noteTitle == "Why I recommend it")
+        #expect(one.note == "People scan cards faster." && one.noteTitle == "Why the agent recommends it")
         #expect(one.pros == ["Friendly"])
         let many = try #require(doc.pointBlock(question: doc.questions[1], point: doc.questions[1].points[0]))
         #expect(many.label == "RECOMMENDED · 1 and 3" && many.title == "Compact, Table")

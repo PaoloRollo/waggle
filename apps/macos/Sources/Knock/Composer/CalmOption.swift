@@ -80,7 +80,7 @@ enum CalmOption {
     static func moreText(_ count: Int) -> String { "+\(count)" }
     static func moreTip(_ count: Int) -> String { "\(count) more" }
 
-    /// The reason at the end of an open card (mockup `.because`): "Why I recommend it: …" on the recommended
+    /// The reason at the end of an open card (mockup `.because`): "Why the agent recommends it: …" on the recommended
     /// option, "Why: …" on an option that carries its own why.
     static func becauseLine(_ note: String, isRecommended: Bool) -> String {
         "\(CalmNoteView.title(isRecommended: isRecommended)): \(note)"
@@ -238,7 +238,7 @@ struct EffectsView: View {
     }
 }
 
-/// The quiet grey note "Why I recommend it" (or just "Why" on an option's own reason).
+/// The quiet grey note "Why the agent recommends it" (or just "Why" on an option's own reason).
 struct CalmNoteView: View {
     let title: String
     let text: String
@@ -260,7 +260,7 @@ struct CalmNoteView: View {
         .accessibilityElement(children: .combine)
     }
 
-    static func title(isRecommended: Bool) -> String { isRecommended ? "Why I recommend it" : "Why" }
+    static func title(isRecommended: Bool) -> String { isRecommended ? "Why the agent recommends it" : "Why" }
 }
 
 /// Level 2 of an option's text (WAG-288): the description, body 13 regular in ink2, one step under the
@@ -790,7 +790,7 @@ struct CompactOptionRow: View {
         if !extra.isEmpty { FactChips(facts: extra).padding(.top, 10) }
     }
 
-    /// `.x .because`: "Why I recommend it:" in 600 ink2, the reason in ink3, on one line cut at a whole word; in full
+    /// `.x .because`: "Why the agent recommends it:" in 600 ink2, the reason in ink3, on one line cut at a whole word; in full
     /// once "Show the full points" is open.
     private func becauseLine(note: String, cut: (text: String, isCut: Bool)) -> some View {
         let lead = CSSText.Run(text: reasonLead + " ", semibold: true, color: Theme.Colors.ink2)

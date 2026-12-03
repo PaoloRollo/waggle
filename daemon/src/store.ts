@@ -34,7 +34,7 @@ import {
   DEFAULT_ASK_TOPICS,
   DEFAULT_ASK_WORDS,
 } from "./protocol/rpc";
-import { checkAskWords, instructionReplyWarning, joinWarnings, noGroupWarning, titleLengthWarning, wordsWarning } from "./guide/ste100";
+import { checkAskWords, firstPersonWarning, instructionReplyWarning, joinWarnings, noGroupWarning, titleLengthWarning, wordsWarning } from "./guide/ste100";
 
 // HAIL-163: a session serves its own task and every topic task it made (tasks.owner_session_id).
 // Bind the task id once; ?1 is read twice.
@@ -394,6 +394,8 @@ export class Store {
       input.questions === undefined ? noGroupWarning(ask.items) : null,
       // WAG-371: a suggested reply that reads as an instruction to the human.
       input.questions === undefined ? instructionReplyWarning(ask.items) : null,
+      // docs/decisions/2026-12-03-name-the-agent.md: an option that says I, me or my.
+      input.questions === undefined ? firstPersonWarning(ask.items) : null,
     );
     // Several artifacts (operator decision 8 Oct) are several revisions, in the order the agent gave them.
     const staged: StagedArtifact[] = [];
@@ -1651,6 +1653,7 @@ export class Store {
       uncitedWarning((rawInput.sources ?? []).map((s) => s.id), markers),
       noGroupWarning(round.items),
       instructionReplyWarning(round.items),
+      firstPersonWarning(round.items),
     );
     const sources = input.sources !== undefined ? this.checkedSources(input.sources, session, now) : null;
     const events: Event[] = [];

@@ -121,6 +121,6 @@ struct StepPartsTests {
             createdAt: "2026-10-09T10:00:00Z", updatedAt: "2026-10-09T10:00:00Z", questions: questions, items: [])
         let doc = QuestionsDocModel(request: request)
         let block = try #require(doc.blocks(question: doc.questions[0], point: doc.questions[0].points[0]).first)
-        #expect(block.noteTitle == "Why I recommend it")
+        #expect(block.noteTitle == "Why the agent recommends it")
     }
 }

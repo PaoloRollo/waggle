@@ -68,6 +68,15 @@ right
     options: [{ id: "a", title: "Compact", label: "Compact: one screen, fewer fields" },
                { id: "b", title: "Detailed", label: "Detailed: full billing and shipping on one page" }]
 
+Say who does each thing. In Waggle, "you" is always the human. Name the agent ("the agent"), and
+never write I, me or my in an option: the human cannot tell if "I" is the agent or the human.
+Waggle warns when an option title or label says I, me or my.
+
+WRONG
+    options: [{ id: "a", title: "I run the commands", label: "I run the deploy command. You check each result." }]
+right
+    options: [{ id: "a", title: "Agent runs the commands", label: "The agent runs the deploy command. You check each result." }]
+
 An option may carry `pros` and `cons`: 1 to 3 short lines each (5 at most, 160 characters each).
 Write real reasons that differ for each option.
 

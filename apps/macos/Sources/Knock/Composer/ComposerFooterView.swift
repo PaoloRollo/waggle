@@ -144,7 +144,7 @@ struct ComposerFooterView: View {
             AgentMarkdownText(text: suggestion.text, style: Theme.Typography.body13w400)
                 .foregroundColor(Theme.Colors.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let why = suggestion.why { CalmNoteView(title: "Why I recommend it", text: why) }
+            if let why = suggestion.why { CalmNoteView(title: "Why the agent recommends it", text: why) }
         }
         .padding(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
         .frame(maxWidth: .infinity, alignment: .leading)
