@@ -33,7 +33,7 @@ struct CalmCardTests {
     }
 
     @Test func theReasonReadsAsOneLine() {
-        #expect(CalmOption.becauseLine("it is safe.", isRecommended: true) == "Why I recommend it: it is safe.")
+        #expect(CalmOption.becauseLine("it is safe.", isRecommended: true) == "Why the agent recommends it: it is safe.")
         #expect(CalmOption.becauseLine("fast.", isRecommended: false) == "Why: fast.")
         #expect(CalmOption.listLabel == "Your choice")
         // Mockup template `multi`: the label names the limit; the count is in the answer area.
@@ -101,7 +101,7 @@ struct CalmCardTests {
         #expect(CalmOption.note(for: options[2], isRecommended: false, recommendationWhy: why) == nil)
         #expect(CalmOption.note(for: options[1], isRecommended: false, recommendationWhy: why) == "Fast, but the check fails again later.")
         #expect(CalmOption.note(for: options[0], isRecommended: true, recommendationWhy: "") == nil)
-        #expect(CalmNoteView.title(isRecommended: true) == "Why I recommend it")
+        #expect(CalmNoteView.title(isRecommended: true) == "Why the agent recommends it")
     }
 
     @Test func aMissingWhyDecodesAndOldOptionsStillDecode() throws {
@@ -128,7 +128,7 @@ struct CalmCardTests {
 
     /// WAG-288: three levels, one shared style.
     @Test func theThreeTextLevelsShareOneStyle() {
-        #expect(CalmNoteView.title(isRecommended: true) == "Why I recommend it")
+        #expect(CalmNoteView.title(isRecommended: true) == "Why the agent recommends it")
         #expect(CalmNoteView.title(isRecommended: false) == "Why")
         #expect(OptionText.descriptionColor == Theme.Colors.ink2)
         #expect(OptionText.whyLabelColor == Theme.Colors.ink3)

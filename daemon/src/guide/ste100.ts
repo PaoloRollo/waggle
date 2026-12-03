@@ -135,6 +135,21 @@ export function instructionReplyWarning(
   return null;
 }
 
+// docs/decisions/2026-12-03-name-the-agent.md: in an ask, "you" is the human and the agent is named, never
+// "I". The human reads options in Waggle, which speaks to them as "you", so "I run the commands" is unclear.
+// The warning shows when an option title or label says I, me or my. It never rejects.
+export const FIRST_PERSON_WARNING =
+  'An option says I, me or my. In Waggle, "you" is the human. Name the agent instead: "The agent runs the commands. You check each result."';
+
+const FIRST_PERSON = /(^|[^\p{L}'’-])(I|I'm|I'll|I've|I'd|I’m|I’ll|I’ve|I’d|[Mm]e|[Mm]y|[Mm]ine)(?=$|[^\p{L}'’-])/u;
+
+export function firstPersonWarning(items: { options?: { title?: string; label: string }[] }[] | undefined): string | null {
+  const all = (items ?? []).flatMap((item) => item.options ?? []);
+  return all.some((o) => FIRST_PERSON.test(o.label) || (o.title !== undefined && FIRST_PERSON.test(o.title)))
+    ? FIRST_PERSON_WARNING
+    : null;
+}
+
 // Joins the warnings that apply into the one `words_warning` string.
 export function joinWarnings(...warnings: (string | null)[]): string | null {
   const present = warnings.filter((w): w is string => w !== null);
